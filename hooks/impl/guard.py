@@ -153,18 +153,42 @@ RESTORE_ALL = (".", "./", "--")
 GIT_REVERT = "revert of all uncommitted changes"  # git_findings text for checkout/restore of `.`
 
 
+def _squash_merged(branch: str, cwd: str) -> bool:
+    """True when the branch's changes are in origin/main as content (a squash merge): for each file the branch changed
+    against its merge-base with origin/main, the file in origin/main equals the file at the branch's end (a file the
+    branch deleted must be absent there too). No changed files - True. Any error - False (fail closed)."""
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"],
+                          capture_output=True, text=True, timeout=10)
+    if base.returncode != 0 or not base.stdout.strip():
+        return False
+    # -z: names come raw (no C-quoting); --no-renames: a renamed-away file is listed too; literal pathspecs: no globs
+    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base.stdout.strip(), branch],
+                           capture_output=True, timeout=10)
+    if names.returncode != 0:
+        return False
+    try:
+        files = [f.decode("utf-8") for f in names.stdout.split(b"\0") if f]
+    except UnicodeDecodeError:
+        return False
+    if not files:
+        return True
+    same = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "--quiet", branch, "origin/main", "--", *files],
+                          capture_output=True, timeout=10)
+    return same.returncode == 0
+
+
 def _merged_into_origin(branch: str, cwd: str) -> bool:
-    """True when every commit of the branch is in origin/main: an ancestor, or the same patches (git cherry).
-    Any git error - False (the branch is not known to be merged, so the owner's yes is needed)."""
+    """True when the branch is in origin/main: it is an ancestor, or its changes are there as content (a squash
+    merge, see _squash_merged). Any git error - False (the branch is not known to be merged, so the owner's yes is
+    needed). The same patches by git cherry are not enough: a later change on main to a file the branch changed
+    means the branch is not merged as it now stands."""
     if not branch or branch.startswith("-"):
         return False
     try:
         if subprocess.run(["git", "-C", cwd, "merge-base", "--is-ancestor", branch, "origin/main"],
                           capture_output=True, timeout=10).returncode == 0:
             return True
-        out = subprocess.run(["git", "-C", cwd, "cherry", "origin/main", branch],
-                             capture_output=True, text=True, timeout=10)
-        return out.returncode == 0 and not any(ln.startswith("+") for ln in out.stdout.splitlines())
+        return _squash_merged(branch, cwd)
     except Exception:
         return False
 
@@ -740,7 +764,8 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                              "Branch deletion, stash drop and restoring the working folder are lifted by the owner's "
                              "yes in chat that names this exact branch, stash@{N} or folder (the owner's prompt or the answer "
                              "of a question dialog), one yes per command. Clean-up of a branch merged into origin/main "
-                             "needs no yes.")
+                             "needs no yes (a squash merge is recognised by the file contents; the check uses the local "
+                             "origin/main, so run `git fetch` first if the merge is recent).")
             lifted = lifted or bool(needs)
         else:
             return block("irreversible or prod-affecting action: " + "; ".join(found) + ". Only the user runs such an "

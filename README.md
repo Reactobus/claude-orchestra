@@ -402,8 +402,11 @@ Each git stage runs in its own folder: the session folder, moved by `cd`, `pushd
 command and by `git -C <dir>`. The yes must name the object and that folder (full path, any spelling). A folder that
 cannot be told (a variable, a substitution, a subshell) is refused. The yes is the owner's prompt or the newest answer
 of an AskUserQuestion dialog after it; the answer must start with an approval word and carry no negation, and the dialog
-text must name the object. A branch already merged into `origin/main` (ancestor, or the same patches by `git cherry`) is
-deleted without a yes, checked in the folder the command runs in. `reset --hard`, rebase, force push, `clean -f`,
+text must name the object. A branch already merged into `origin/main` is deleted without a yes, checked in the folder the command runs in:
+it is an ancestor of `origin/main`, or its changes are in `origin/main` as content (a squash merge): for every file the
+branch changed against the merge-base, the file in `origin/main` equals the file at the branch's end, and a file the
+branch deleted is absent there too. A file changed later on `origin/main` keeps the yes needed; the check uses the local
+`origin/main`, so run `git fetch` first. `reset --hard`, rebase, force push, `clean -f`,
 `checkout --force`, `stash clear` and history rewrites are never lifted, whatever the yes says. Each yes lifts one
 command, compound commands included.
 

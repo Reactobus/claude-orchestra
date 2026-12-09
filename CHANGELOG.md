@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.36
+
+- A branch squash-merged into `origin/main` is deleted without a yes. The branch counts as merged when, for every file
+  it changed against its merge-base with `origin/main`, the file in `origin/main` equals the file at the branch's end
+  (a file the branch deleted must be absent there too). A differing file keeps the yes needed. The `git cherry` check
+  is replaced by this content check, so a later change on `origin/main` to a file the branch changed now needs a yes.
+  The refusal text suggests `git fetch` (the check uses the local `origin/main`).
+- Tests: `tests/test_squash_merged_branch.py` (a squash-merged branch is deleted without a yes; a differing file or a
+  deleted file present in `origin/main` needs the yes; an empty branch and a missing `origin/main` are handled).
+
 ## 0.10.35
 
 - Queue: `lockq.sh run ... --progress <file or folder>`. When the output does not change (size or mtime) for
