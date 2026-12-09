@@ -79,6 +79,7 @@ DEFAULTS: dict[str, Any] = {
     "hooks.clock": True,                     # [clock] line with the current time (UserPromptSubmit, PostToolUse)
     "hooks.code_claim_evidence": True,       # (CONFIRMED) from reading code without a run - block on stop
     "hooks.env_dump_guard": True,            # printing environment variables without an exact list of keys
+    "hooks.allow_guard": True,               # a subagent runs `lockq.sh allow` (one-time heavy-run permission: orchestrator only)
     "hooks.secret_file_dump_guard": False,   # printing a file with secrets in full; off by default (false positives on reading a token into a variable)
     "hooks.api_secret_echo_guard": True,     # curl with a secret and printing the response body / headers
     "hooks.secret_in_temp": True,            # a reply advises putting a secret into a temp folder

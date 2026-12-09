@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.39
+
+- Allow guard: `hooks/impl/allow_guard.py` (PreToolUse Bash and PowerShell, subagent session only). A command that
+  calls a `lockq` script with `allow` as its subcommand (`lockq.sh allow <name> "<reason>" [minutes]`) is denied in a
+  subagent session: a one-time permission for a heavy run on the owner's machine is given by the orchestrator only.
+  The main session is not affected. The check matches the literal words, so a subcommand held in a variable is not
+  seen. Switch: `hooks.allow_guard` (default `true`).
+- Tests: `tests/test_allow_guard.py` (subagent denied, main session silent, other queue subcommands and quoted text
+  handled, the reason names the orchestrator).
+
 ## 0.10.38
 
 - Acceptance check: `ladder.py close ID --outcome accepted` needs `--check "<requirement> => <evidence>"` (repeatable).

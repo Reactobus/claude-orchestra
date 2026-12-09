@@ -57,6 +57,7 @@
     "clock": true,
     "code_claim_evidence": true,
     "env_dump_guard": true,
+    "allow_guard": true,
     "secret_file_dump_guard": false,
     "api_secret_echo_guard": true,
     "secret_in_temp": true,

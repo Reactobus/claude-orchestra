@@ -347,6 +347,7 @@ On by default:
 | cold_reader.py | UserPromptSubmit, PreToolUse, Stop | text for others must not carry traces of the chat |
 | validate-bash.sh / guard.py | PreToolUse Bash, PowerShell | destructive git, recursive deletes, protected model files (`hooks.model_extensions`) |
 | env_dump_guard.py | PreToolUse Bash, PowerShell | dumping the whole environment: ask (deny in bypass mode) |
+| allow_guard.py | PreToolUse Bash, PowerShell | subagent runs `lockq.sh allow` (one-time heavy-run permission): deny; the main session passes |
 | api_secret_echo_guard.py | PreToolUse Bash, PowerShell | `curl` with a secret that prints the response: ask |
 | ladder.py | PreToolUse/PostToolUse Agent, Stop | ladder line check, attempt record, reminder to close attempts |
 | deferral_guard.py | Stop | orchestrator sessions: a task deferred to "later" without a named reason (shared file, dependency) while fewer than `guard.parallel_min` agents run: block once |
