@@ -217,6 +217,119 @@ def approved(payload: dict | None, cfg, paths: list[str], now: float | None = No
     return all(_named(str(p), texts) for p in paths)
 
 
+ASK_TOOL = "AskUserQuestion"
+ANSWER_PAIR = re.compile(r'"[^"\n]*"\s*=\s*"([^"\n]*)"')  # `"<question>"="<answer>"` in the tool result text
+
+
+def _blocks(entry: dict) -> list[dict]:
+    content = (entry.get("message") or {}).get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _result_text(block: dict, entry: dict) -> tuple[str, list[str]]:
+    """(full text of an AskUserQuestion tool result, the answer strings in it)."""
+    content = block.get("content")
+    if isinstance(content, list):
+        content = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+    text = str(content or "")
+    answers = ANSWER_PAIR.findall(text)
+    tur = entry.get("toolUseResult")
+    if isinstance(tur, dict) and isinstance(tur.get("answers"), dict):
+        answers += [str(v) for v in tur["answers"].values()]
+        text += "\n" + "\n".join(f"{k}={v}" for k, v in tur["answers"].items())
+    return text, answers
+
+
+def _yes(answer: str, words: list[str]) -> bool:
+    bare = _bare(answer)
+    head = bare.strip()[:APPROVAL_HEAD]
+    return any(re.match(re.escape(w) + r"(?!\w)", head, re.I) for w in words) and not _negated(bare)
+
+
+def answer_evidence(payload: dict | None, cfg, now: float | None = None) -> dict | None:
+    """{'text', 'key'} when the newest AskUserQuestion answer after the owner's last prompt is a yes: an approval word
+    starts an answer and that answer has no negation. `text` is the whole tool result, the question included, so the
+    objects the dialog names count as named. None - no such answer, too old, or an error (fail-closed)."""
+    try:
+        path = str((payload or {}).get("transcript_path") or "")
+        if not path or not os.path.isfile(path):
+            return None
+        entries = list(transcript.iter_entries(transcript.read_tail_lines(path)))
+        last_owner = -1
+        for i, entry in enumerate(entries):
+            if transcript.is_owner_prompt(entry):
+                last_owner = i
+        asked = {b.get("id") for e in entries for b in _blocks(e)
+                 if b.get("type") == "tool_use" and b.get("name") == ASK_TOOL}
+        now = time.time() if now is None else now
+        for i in range(len(entries) - 1, last_owner, -1):
+            entry = entries[i]
+            for block in _blocks(entry):
+                if block.get("type") != "tool_result" or block.get("tool_use_id") not in asked:
+                    continue
+                ts = _epoch(entry.get("timestamp"))
+                if ts is None or now - ts > float(cfg.get("guard.owner_approval_minutes")) * 60 or now - ts < -60:
+                    return None
+                text, answers = _result_text(block, entry)
+                if not any(_yes(a, _words(cfg)) for a in answers):
+                    return None
+                return {"text": text, "key": "answer:" + str(entry.get("uuid") or block.get("tool_use_id"))}
+        return None
+    except Exception:
+        return None
+
+
+def _path_forms(name: str) -> set[str]:
+    """Spellings of one folder: as given, the long and the 8.3 short form (Windows), and the real path; all normalized
+    (slashes, drive letter, case). A text may name the folder in any of them."""
+    forms = {str(name)}
+    try:
+        if os.name == "nt" and os.path.exists(name):
+            import ctypes
+            buf = ctypes.create_unicode_buffer(32768)
+            for fn in (ctypes.windll.kernel32.GetLongPathNameW, ctypes.windll.kernel32.GetShortPathNameW):
+                if fn(str(name), buf, 32768):
+                    forms.add(buf.value)
+        if os.path.exists(name):
+            forms.add(os.path.realpath(name))
+    except Exception:
+        pass
+    return {_normalize(f).lower() for f in forms if f}
+
+
+def _in_text(name: str, texts: list[str]) -> bool:
+    """A git object (branch, `stash@{N}`, workspace folder) is a whole token of one of the texts. Unlike a path
+    (_approved_path), the braces of a stash ref are allowed; masks, variables and `.` are never named. A folder
+    matches in any of its spellings (_path_forms)."""
+    if not str(name).strip():
+        return False
+    spellings = _path_forms(str(name).strip()) if re.match(r"^(?:[a-zA-Z]:[/\\]|/|\\\\)", str(name)) else {_normalize(name).lower().strip()}
+    lowered = [_normalize(t).lower() for t in texts if t]
+    for n in spellings:
+        if not n or n.strip("/") in ("", ".", "..") or any(ch in n for ch in "*?$`[]") or n.startswith("-"):
+            continue
+        pattern = re.compile(LEFT_EDGE + re.escape(n) + RIGHT_EDGE, re.I)
+        if any(pattern.search(t) for t in lowered):
+            return True
+    return False
+
+
+def named_approved(payload: dict | None, cfg, names: list[str], now: float | None = None) -> bool:
+    """True when the owner's yes names every object of `names`: in his last prompt (the window of approved()) or in
+    the newest AskUserQuestion answer after it. Not spent yet (consume spends it). Used for git objects (guard.py)."""
+    objects = [str(n).strip() for n in names if str(n).strip()]
+    if not objects:
+        return False
+    spent = _used_keys()
+    ev = evidence(payload, cfg, now)
+    if ev is not None and ev["key"] not in spent:
+        texts = [ev["window"], ev["assistant"]] if ev["short"] else [ev["window"]]
+        if all(_in_text(o, texts) for o in objects):
+            return True
+    ans = answer_evidence(payload, cfg, now)
+    return ans is not None and ans["key"] not in spent and all(_in_text(o, [ans["text"]]) for o in objects)
+
+
 def _command_asked(command: str | None, ev: dict) -> bool:
     """The command text is in the owner's own reply (he typed it) or in the assistant question before his yes."""
     core = re.sub(r"\s+", " ", re.sub(r"#\s*owner-approved\b", "", command or "", flags=re.I)).strip().lower()
@@ -228,16 +341,18 @@ def _command_asked(command: str | None, ev: dict) -> bool:
 
 
 def consume(payload: dict | None, cfg, now: float | None = None) -> None:
-    """Spend the owner's current approval: the command it lifted is the only one (a second command needs a new yes)."""
-    ev = evidence(payload, cfg, now)
-    if ev is None:
-        return
+    """Spend the owner's current approval: the command it lifted is the only one (a second command needs a new yes).
+    Both sources are spent: the newest prompt and the newest AskUserQuestion answer."""
     keys = _used_keys()
-    if ev["key"] in keys:
+    new = []
+    for found in (evidence(payload, cfg, now), answer_evidence(payload, cfg, now)):
+        if found is not None and found["key"] not in keys and found["key"] not in new:
+            new.append(found["key"])
+    if not new:
         return
     path = _used_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps((keys + [ev["key"]])[-200:]), encoding="utf-8")
+    path.write_text(json.dumps((keys + new)[-200:]), encoding="utf-8")
 
 
 def command_paths(cmd: str) -> list[str]:

@@ -22,6 +22,7 @@ import json
 import os
 import posixpath
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -134,7 +135,7 @@ def git_findings(args: list, allow_remote_delete: bool = False) -> list[str]:
         staged_only = (sub == "restore" and any(_lng(f, "--staged", 3) or _short(f, "S") for f in flags)
                        and not any(_lng(f, "--worktree", 3) or _short(f, "W") for f in flags))
         if not staged_only and sub != "switch" and any(p in (".", "./", ":", ":/", "*") or p.startswith(":/") for p in paths):
-            found.append("revert of all uncommitted changes")
+            found.append(GIT_REVERT)
     elif sub == "branch":
         if any(_short(f, "D") for f in flags) or (force and any(_short(f, "d") or _lng(f, "--delete", 5)
                                                                for f in flags)):
@@ -144,6 +145,65 @@ def git_findings(args: list, allow_remote_delete: bool = False) -> list[str]:
     elif sub in ("filter-branch", "filter-repo"):
         found.append("git history rewrite")
     return found
+
+
+# --- owner-liftable git operations (0.10.34): the owner's yes names the exact object
+STASH_REF = re.compile(r"^stash@\{\d+\}$")
+RESTORE_ALL = (".", "./", "--")
+GIT_REVERT = "revert of all uncommitted changes"  # git_findings text for checkout/restore of `.`
+
+
+def _merged_into_origin(branch: str, cwd: str) -> bool:
+    """True when every commit of the branch is in origin/main: an ancestor, or the same patches (git cherry).
+    Any git error - False (the branch is not known to be merged, so the owner's yes is needed)."""
+    if not branch or branch.startswith("-"):
+        return False
+    try:
+        if subprocess.run(["git", "-C", cwd, "merge-base", "--is-ancestor", branch, "origin/main"],
+                          capture_output=True, timeout=10).returncode == 0:
+            return True
+        out = subprocess.run(["git", "-C", cwd, "cherry", "origin/main", branch],
+                             capture_output=True, text=True, timeout=10)
+        return out.returncode == 0 and not any(ln.startswith("+") for ln in out.stdout.splitlines())
+    except Exception:
+        return False
+
+
+def git_lift(pipes, cwd: str) -> list[str] | None:
+    """The objects the owner's yes must name for the git operations of this command. [] - only merged branches are
+    deleted (no yes needed). None - a command that is never lifted: reset --hard, rebase, force push, clean -f,
+    stash clear, filter-branch, an alias, `restore :/` or a pathspec other than `.`, `checkout --force`, a stash drop
+    without an exact stash@{N}, or any git operation this function does not know."""
+    names: list[str] = []
+    for pipe in pipes:
+        for stage in pipe:
+            name, args, _dyn = cmdparse.head_args(stage)
+            if name != "git":
+                continue
+            found = git_findings(args)
+            if not found:
+                continue
+            sub, sargs, configs = _git_parts(args)
+            words = [w[0] for w in sargs]
+            if len(found) != 1 or configs:
+                return None
+            kind = found[0]
+            if kind == "git branch -D":
+                branches = [w for w in words if not w.startswith("-")]
+                if not branches:
+                    return None
+                names += [b for b in branches if not _merged_into_origin(b, cwd)]
+            elif kind == "git stash drop/clear":
+                if sub != "stash" or len(words) != 2 or words[0] != "drop" or not STASH_REF.match(words[1]):
+                    return None
+                names.append(words[1])
+            elif kind == GIT_REVERT:
+                if sub not in ("checkout", "restore") or not all(w in RESTORE_ALL or w.startswith("-") for w in words):
+                    return None
+                names.append(cwd)
+            else:
+                return None
+    return names
 
 
 # --- non-git destructive commands
@@ -619,11 +679,20 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         lifted = True
     found = destructive_findings(cmd, bool(cfg.get("guard.allow_remote_branch_delete")))
     if found:
-        git_found = [f for f in found if f.startswith("git")]
+        git_found = [f for f in found if f.startswith(("git", GIT_REVERT))]
         if git_found:
-            return block("destructive git commands (reset --hard / rebase / force push) require explicit approval: "
-                         + "; ".join(git_found) + ". Show the command and ask first.")
-        return block("irreversible or prod-affecting action: " + "; ".join(found) + ". Only the user runs such an "
+            # Three kinds are lifted by the owner's yes naming the exact object (git_lift); the rest never is.
+            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd())
+            if needs is None or (needs and not owner_approval.named_approved(payload, cfg, needs)):
+                return block("destructive git commands (reset --hard / rebase / force push / clean -f / stash clear) "
+                             "require explicit approval: " + "; ".join(git_found) + ". Show the command and ask first. "
+                             "Branch deletion, stash drop and restoring the working folder are lifted by the owner's "
+                             "yes in chat that names this exact branch, stash@{N} or folder (his prompt or the answer "
+                             "of a question dialog), one yes per command. Clean-up of a branch merged into origin/main "
+                             "needs no yes.")
+            lifted = lifted or bool(needs)
+        else:
+            return block("irreversible or prod-affecting action: " + "; ".join(found) + ". Only the user runs such an "
                      "action, after an explicit 'yes' for this very action; for mass operations, do one object first.")
 
     if _has_recursive(pipes):
