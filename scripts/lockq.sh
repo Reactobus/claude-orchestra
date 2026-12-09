@@ -1,19 +1,23 @@
 #!/bin/bash
 # Queue for heavy runs. Kept outside git in the state dir: replace the working copy ONLY by mv of a new copy.
 # Works on Windows (Git Bash + PowerShell 7), Linux and macOS; what differs between them is in lockq_plat.sh.
-#   run <name> take|q <minutes> "<what>" [--port N] -- <command...>
+#   run <name> take|q <minutes> "<what>" [--port N] [--progress PATH] -- <command...>
 #                          - RECOMMENDED: takes the lock (take) or a slot (q), runs the command, always releases
 #                            (also on failure). Past <minutes>, or without CPU growth for 10 min, the watcher kills
 #                            the process tree and releases. Exit code is the command's. --port N: the command waits
 #                            for a server on port N started outside run (page_check); its CPU is counted too.
+#                            --progress PATH: a file or a folder the command writes; if its size and mtimes do not
+#                            change for LQ_STALL_S (queue.stall_min, 20 min) the tree is killed as in a hang.
 #   take <name> "<what>"   - EXCLUSIVE: timing measurements, profiles. Release with: release <name>.
 #   qtake <name> "<what>"  - SLOT: figure runs, pytest, Rust builds. As many slots as the machine allows (below).
 #                            Release with: qrelease <name>.
 #                            take/qtake without run: the holder is the calling process; ceiling LQ_MAX_MIN (40) min.
 #   join <name>            - join the end of the queue.   status - who holds and who waits.
 # Watcher: every waiter checks the holders once a minute: ceiling exceeded; tree root died (run only); CPU of a live
-# tree grew by less than 3 s in 10 min. Then the tree is killed (taskkill /T /F, or kill of every descendant), release, a WATCHDOG line in run.log and
-# alerts.log.
+# tree grew by less than 3 s in 10 min; output given by --progress did not change for LQ_STALL_S. Then the tree is
+# killed (taskkill /T /F, or kill of every descendant), release, a WATCHDOG line in run.log and alerts.log.
+# Queue stall (alert only, nothing is killed): entries wait and nobody got a slot or the lock for LQ_QSTALL_S (1800) s;
+# a QUEUE STALL line in alerts.log at most every LQ_QSTALL_EVERY_S (1800) s, with the holder and whether its output grows.
 # Slots by load: the first in the queue measures the load when it asks for a slot (lq_load: load as in Task
 # Manager on Windows, /proc/stat on Linux, top on macOS; mean over 10 s). A slot is granted if CPU < LQ_CPU_ADMIT (queue.slots.cpu_max_pct, 80) %, memory <
 # LQ_RAM_ADMIT (queue.slots.mem_max_pct, 70) %, LQ_COOL_S (30) s passed since the last grant (a new run has time to
@@ -128,9 +132,22 @@ owner() { cut -d' ' -f1 "$L/owner" 2>/dev/null; }
 winpid() { lq_winpid "$1"; }
 # meta: pid start max legacy cpu0 t0
 meta_new() { echo "$2 $(date +%s) $3 $4 -1 0" > "$M/$1"; }
+# STALL_S: --progress - no change of the output for this long is a hang. Read from the config only when a --progress
+# holder is checked: a config.sh call costs a Python start, and every lockq call would pay it.
+load_stall() {
+  [ -n "$STALL_S" ] && return 0
+  local m; m=$(bash "$SD/config.sh" get queue.stall_min 2>/dev/null)
+  case "$m" in ''|*[!0-9]*) m=20;; esac
+  STALL_S=${LQ_STALL_S:-$((m * 60))}
+}
+# Signature of the --progress path: a listing with sizes and mtimes (a file or a folder); "none" while it is absent.
+progress_sig() {
+  [ -e "$1" ] || { echo none; return; }
+  { ls -lR --time-style=+%s "$1" 2>/dev/null || ls -lR "$1" 2>/dev/null; } | cksum | cut -d' ' -f1
+}
 free_holder() {  # $1 name, $2 reason
   if [ "$(owner)" = "$1" ]; then rm -f "$L/owner"; rmdir "$L" 2>/dev/null; pop "$1"; fi
-  rm -f "$S/$1" "$M/$1" "$M/$1.port" "$M/$1.cpid" "$M/$1.jobcpu"
+  rm -f "$S/$1" "$M/$1" "$M/$1.port" "$M/$1.cpid" "$M/$1.jobcpu" "$M/$1.progress" "$M/$1.prog"
   ev "WATCHDOG free $1: $2"; echo "$(date '+%F %T') WATCHDOG $1: $2" >> "$D/alerts.log"
 }
 cyg_desc() {  # $1 MSYS pid: winpids of all descendants, comma-separated (fork+exec of Git Bash detaches the parent in Windows)
@@ -182,6 +199,18 @@ watch() {
       continue
     fi
     [ "$legacy" = 1 ] && continue  # bare take/qtake: the root is the call shell, work goes in separate commands
+    # --progress: the output (run.meta/<name>.prog: "signature last_change") has not changed for STALL_S - a hang
+    if [ "$alive" = 1 ] && [ -f "$M/$n.progress" ]; then
+      local pg psig psince psg
+      load_stall
+      pg=$(cat "$M/$n.progress"); psg=$(progress_sig "$pg")
+      read -r psig psince < "$M/$n.prog" 2>/dev/null
+      if [ "$psg" != "$psig" ] || [ -z "$psince" ]; then psince=$now; echo "$psg $now" > "$M/$n.prog"; fi
+      if [ $((now - psince)) -ge "$STALL_S" ]; then
+        lq_kill_tree $pid ${ext//,/ }
+        free_holder "$n" "no output progress $(( (now - psince) / 60 )) min ($pg), tree $pid killed"; continue
+      fi
+    fi
     if [ "$cpu0" = -1 ] || [ "$t0" = 0 ]; then echo "$pid $start $max $legacy $cpu $now" > "$M/$n"; continue; fi
     if [ $((now - t0)) -ge ${LQ_HANG_S:-600} ]; then
       # the tree's CPU sum drops when children exit - that is work, not a hang: only a non-decreasing sum with
@@ -217,6 +246,33 @@ watch() {
     ev "WATCHDOG drop $q: waiting process $qp died or became an orphan"; echo "$(date '+%F %T') WATCHDOG $q: waiting process $qp died or became an orphan, entry dropped from the queue" >> "$D/alerts.log"
   done
   for nw in "$D"/run.nowait/*; do [ -f "$nw" ] && ! grep -qx "$(basename "$nw")" "$Q" && rm -f "$nw"; done
+  # queue stall: entries wait, and nobody got the lock or a slot for LQ_QSTALL_S. Alert only - nothing is killed.
+  # waiters: queue entries that hold neither the lock nor a slot (a take holder stays in the queue until release)
+  local qn gl qa hn hst hmax hmin g e ow
+  qn=0; ow=$(owner)
+  for e in $(cat "$Q" 2>/dev/null); do [ "$e" = "$ow" ] || [ -f "$S/$e" ] || qn=$((qn + 1)); done
+  if [ "$qn" -gt 0 ]; then
+    gl=$(num "$(cat "$D/grant.last" 2>/dev/null || echo 0)")
+    [ "$gl" -eq 0 ] && { gl=$now; echo "$now" > "$D/grant.last"; }
+    if [ $((now - gl)) -ge "${LQ_QSTALL_S:-1800}" ]; then
+      qa=$(num "$(cat "$D/qstall.alert" 2>/dev/null || echo 0)")
+      if [ $((now - qa)) -ge "${LQ_QSTALL_EVERY_S:-1800}" ]; then
+        echo "$now" > "$D/qstall.alert"
+        hn=$(owner); [ -n "$hn" ] || hn=$(ls -1 "$S" 2>/dev/null | head -1)
+        if [ -n "$hn" ] && [ -f "$M/$hn" ]; then
+          read -r _ hst hmax _ < "$M/$hn"; hmin=$(( (now - $(num "$hst")) / 60 ))
+          hn="$hn $hmin min (ceiling $(( $(num "$hmax") / 60 )) min)"
+        else hn="nobody"; fi
+        g=unknown
+        if [ -n "$hn" ] && [ "$hn" != nobody ] && [ -f "$M/${hn%% *}.progress" ]; then
+          read -r _ psince < "$M/${hn%% *}.prog" 2>/dev/null
+          if [ $((now - $(num "$psince"))) -lt 600 ]; then g=growing; else g="not growing"; fi
+        fi
+        echo "$(date '+%F %T') QUEUE STALL: $qn waiting, holder $hn, output $g" >> "$D/alerts.log"
+        ev "QUEUE STALL: $qn waiting, holder $hn, output $g"
+      fi
+    fi
+  fi
   rmdir "$D/watch.mx" 2>/dev/null; return 0
 }
 acquire() {  # $1 take|q $2 name $3 what $4 pid $5 max_sec $6 legacy
@@ -237,7 +293,7 @@ $WAIT_PPID"
       [ "$(slots)" -eq 0 ] && break  # a slot taken by passing in the same second: yield and keep waiting
       rmdir "$L" 2>/dev/null; sleep "$POLL"
     done
-    unwait "$2"; echo "$2 $(date '+%F %T') $3" > "$L/owner"; meta_new "$2" "$4" "$5" "$6"; ev "take $2"; echo "lock taken $(date +%T)"
+    unwait "$2"; echo "$2 $(date '+%F %T') $3" > "$L/owner"; meta_new "$2" "$4" "$5" "$6"; date +%s > "$D/grant.last"; ev "take $2"; echo "lock taken $(date +%T)"
   else
     ev "qtake-wait $2 $3"
     local by=""
@@ -249,7 +305,7 @@ $WAIT_PPID"
       [ -d "$L" ] || break  # a take took the lock in the same second - yield
       rm -f "$S/$2"; sleep "$POLL"
     done
-    unwait "$2"; date +%s > "$D/admit.last"; meta_new "$2" "$4" "$5" "$6"
+    unwait "$2"; date +%s > "$D/admit.last"; date +%s > "$D/grant.last"; meta_new "$2" "$4" "$5" "$6"
     if [ -n "$by" ]; then unqueue "$2"; ev "qtake $2 past take $by (shadow until $(lq_clock "$SHADOW"), slots $(slots), load $(cut -d' ' -f2,3 "$D/load" 2>/dev/null))"
     else pop "$2"; ev "qtake $2 (slots $(slots), load $(cut -d' ' -f2,3 "$D/load" 2>/dev/null))"; fi
     echo "slot taken $(date +%T) ($(slots)/$MAX)"
@@ -261,14 +317,17 @@ case "$1" in
   take) acquire take "$2" "$3" "$(winpid $PPID)" "$LEG" 1;;
   qtake) acquire q "$2" "$3" "$(winpid $PPID)" "$LEG" 1;;
   release)
-    if [ "$(owner)" = "$2" ]; then rm -f "$L/owner"; rmdir "$L" 2>/dev/null; rm -f "$M/$2" "$M/$2.port" "$M/$2.cpid" "$M/$2.jobcpu"; ev "release $2"; echo "lock released $(date +%T)"
+    if [ "$(owner)" = "$2" ]; then rm -f "$L/owner"; rmdir "$L" 2>/dev/null; rm -f "$M/$2" "$M/$2.port" "$M/$2.cpid" "$M/$2.jobcpu" "$M/$2.progress" "$M/$2.prog"; ev "release $2"; echo "lock released $(date +%T)"
     else ev "release $2 (the lock is not his: $(owner))"; echo "lock not held by $2"; fi
     pop "$2"; cat "$Q";;
-  qrelease) rm -f "$S/$2" "$M/$2" "$M/$2.port" "$M/$2.cpid" "$M/$2.jobcpu"; ev "qrelease $2"; echo "slot released $(date +%T) ($(slots)/$MAX)";;
+  qrelease) rm -f "$S/$2" "$M/$2" "$M/$2.port" "$M/$2.cpid" "$M/$2.jobcpu" "$M/$2.progress" "$M/$2.prog"; ev "qrelease $2"; echo "slot released $(date +%T) ($(slots)/$MAX)";;
   run)
-    n=$2; kind=$3; mins=$4; what=$5; shift 5; port=
-    while [ "$1" = "--port" ]; do port=$2; shift 2; done; [ "$1" = "--" ] && shift
+    n=$2; kind=$3; mins=$4; what=$5; shift 5; port=; prog=
+    while [ "$1" = "--port" ] || [ "$1" = "--progress" ]; do
+      if [ "$1" = "--port" ]; then port=$2; else prog=$2; fi; shift 2
+    done; [ "$1" = "--" ] && shift
     case "$port" in ''|*[!0-9]*) port=;; esac
+    case "$prog" in /*|[A-Za-z]:*) ;; ?*) prog="$PWD/$prog";; *) prog=;; esac
     [ "$kind" = take ] || [ "$kind" = q ] || { echo "run: kind is take or q"; exit 2; }
     # Builds and tests go to the remote build machine (scripts/vm.sh) when one is configured
     # (machines.remote.enabled, or a compute.json in the state dir); the local machine stays for heavy runs that
@@ -296,6 +355,7 @@ case "$1" in
     case "$mins" in ''|*[!0-9]*) echo "run: minutes must be an integer"; exit 2;; esac
     acquire "$kind" "$n" "$what" "$(winpid $$)" $((mins * 60)) 0
     [ -n "$port" ] && echo "$port" > "$M/$n.port"; echo $$ > "$M/$n.cpid"
+    [ -n "$prog" ] && echo "$prog" > "$M/$n.progress"
     [ "$LQ_OS" = win ] && { export LQ_JOBCPU; LQ_JOBCPU=$(cygpath -w "$M/$n.jobcpu"); }  # CPU of the memcap job object - for the watcher
     # a slot runs at lowered priority: the user's windows are not slowed (children inherit the class)
     [ "$kind" = q ] && lq_lower_prio

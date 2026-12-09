@@ -75,6 +75,14 @@ nobody waits. The check removes a holder, killing its process tree, when:
 - the root process of a `run` died while the lock was not released;
 - the CPU time of its live tree grew by less than 3 s in 10 minutes (`LQ_HANG_S`): a hang. A tree whose CPU sum
   drops (children exit) counts as working.
+- a `run` started with `--progress <file or folder>` wrote nothing (size and mtimes unchanged) for `queue.stall_min`
+  minutes (default 20, `LQ_STALL_S`): the output is the test, not the CPU, so a busy loop without output is removed too.
+  Without `--progress` this rule does not apply.
+
+It also raises a queue-stall alert (nothing is killed): when entries wait and nobody got the lock or a slot for
+`LQ_QSTALL_S` (1800) s, `alerts.log` gets one `QUEUE STALL` line at most every `LQ_QSTALL_EVERY_S` (1800) s, with the
+number of waiters, the holder with its minutes and ceiling, and whether its `--progress` output grows
+(`growing`, `not growing`, `unknown` without `--progress`).
 
 It also drops queue entries whose waiting process died or became an orphan, and entries without a `run.wait` marker
 after `LQ_NOWAIT_S` (120) s. Each action writes a `WATCHDOG` line to `run.log` and `alerts.log`.

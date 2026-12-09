@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.35
+
+- Queue: `lockq.sh run ... --progress <file or folder>`. When the output does not change (size or mtime) for
+  `queue.stall_min` (default 20; env `LQ_STALL_S`), the watcher kills the tree as in a hang, releases the slot and
+  writes `no output progress N min` to `run.log` and `alerts.log`. Without `--progress` the behaviour is unchanged.
+- Queue stall alert: when entries wait and nobody got the lock or a slot for `LQ_QSTALL_S` (default 1800 s), a
+  `QUEUE STALL` line goes to `alerts.log` at most every `LQ_QSTALL_EVERY_S` (default 1800 s): the number of waiters,
+  the holder with its minutes and ceiling, and whether its `--progress` output grows. Nothing is killed.
+- Tests: `scripts/lockq_test.sh` cases 8 (no-output kill, and a writing holder is kept) and 9 (queue stall alert).
+
 ## 0.10.34
 
 - Owner's yes for three git operations: `git branch -D <branch>`, `git stash drop stash@{N}` and `git checkout .` /

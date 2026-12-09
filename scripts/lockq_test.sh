@@ -156,6 +156,33 @@ if ! grep -qx OW "$LQ_DIR/run.queue" && log | grep -qE "(orphan|drop) OW"; then 
 unset LQ_CAP; wait
 [ -f "$ROOT/ow.out" ] && bad "orphaned OW still ran its command" || ok "the orphan's command did not run"
 
+# 8. --progress: a busy holder that writes no output is removed after LQ_STALL_S; a holder that writes every second is
+# kept. Short times through the environment; the watcher runs in watchd.
+new_dir progress
+export LQ_STALL_S=4 LQ_HANG_S=600
+q run PG q 1 "pg" --progress "$LQ_DIR/pg.out" -- sh -c 'while :; do :; done' >/dev/null 2>&1 & sleep 1
+q run PW q 1 "pw" --progress "$LQ_DIR/pw.out" -- sh -c 'for i in 1 2 3 4 5 6 7 8; do echo $i >> "$0"; sleep 1; done' "$LQ_DIR/pw.out" >/dev/null 2>&1 &
+# a waiting take runs the watcher check every LQ_POLL_S (watchd checks only once per 30 s); it gets the lock after both
+# slots are free: PG removed by the stall, PW finished
+q run WX take 1 "wx" -- true >/dev/null 2>&1 & wait
+grep -q "WATCHDOG PG: no output progress" "$LQ_DIR/alerts.log" 2>/dev/null && ok "busy holder without output removed" || bad "PG not removed"
+grep -q "WATCHDOG PW" "$LQ_DIR/alerts.log" 2>/dev/null && bad "writing holder PW removed" || ok "writing holder PW kept"
+[ ! -f "$LQ_DIR/run.slots/PG" ] && log | grep -q "WATCHDOG free PG" && ok "PG slot freed by the watcher" || bad "PG slot not freed"
+unset LQ_STALL_S LQ_HANG_S
+
+# 9. Queue stall: a take holds the lock for 10 s with no progress, a waiter stands behind it; with LQ_QSTALL_S=3 the
+# watcher writes one QUEUE STALL line (holder, output unknown). Nothing is killed: the holder finishes.
+new_dir qstall
+export LQ_QSTALL_S=3 LQ_QSTALL_EVERY_S=1800
+q run QH take 1 "qh" -- sleep 10 >/dev/null & sleep 1.5
+q run QW q 1 "qw" -- true >/dev/null 2>&1 &
+wait  # the waiter QW runs the watcher check itself
+n=$(grep -c "QUEUE STALL: 1 waiting, holder QH" "$LQ_DIR/alerts.log" 2>/dev/null)
+[ "$n" = 1 ] && ok "one QUEUE STALL line, holder QH, output unknown" || bad "QUEUE STALL lines: $n"
+log | grep -q "release QH" && log | grep -q "qtake QW" && ok "holder finished, waiter got its slot" || bad "holder or waiter not served"
+grep -q "WATCHDOG QH" "$LQ_DIR/alerts.log" 2>/dev/null && bad "QH was removed" || ok "QH not removed"
+unset LQ_QSTALL_S LQ_QSTALL_EVERY_S
+
 echo "rig: $ROOT"
 [ "$fails" = 0 ] && { echo "ALL CASES PASSED"; exit 0; } || { echo "FAILURES: $fails"; exit 1; }
 exit

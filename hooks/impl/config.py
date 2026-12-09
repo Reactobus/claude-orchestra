@@ -57,6 +57,7 @@ DEFAULTS: dict[str, Any] = {
     "queue.slots.cpu_max_pct": 80,
     "queue.slots.mem_max_pct": 70,
     "queue.watchdog_task": "",               # Task Scheduler job name of the watchdog; empty - do not install the job
+    "queue.stall_min": 20,                   # run --progress: the output did not change for N min - the tree is killed as a hang (LQ_STALL_S)
     "limitwake.enabled": False,              # wake-up of sessions stopped by an account usage limit (scripts/limitwake.py); off by default, reads only this project's session logs
     "machines.build_host": "",               # SSH name from ~/.ssh/config; empty - no remote machine
     "machines.build_user_dir": "",
