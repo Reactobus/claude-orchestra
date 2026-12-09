@@ -19,6 +19,12 @@ MAX_AGENT_LINES = 12
 TIME_BUDGET_S = 2.5  # the "agents" block takes at most 3 s together with the rest of the hook
 
 
+def finished_unprocessed(row: dict) -> bool:
+    """The agent has ended its turn (field ended) and the ladder attempt is still open (outcome running): the
+    orchestrator has not processed the report yet. One test for this block and for scripts/stallwake.py (0.10.40)."""
+    return row.get("outcome") == "running" and bool(row.get("ended"))
+
+
 def agent_lines(cfg, now: float | None = None) -> list[str]:
     """The "agents" block (0.7.7): ladder attempts still in running that have already ended (field ended) or
     are silent: the agent journal has not changed for longer than `after_compact.silent_minutes`.
@@ -34,7 +40,7 @@ def agent_lines(cfg, now: float | None = None) -> list[str]:
         if row.get("outcome") != "running":
             continue
         task = row.get("task")
-        if row.get("ended"):
+        if finished_unprocessed(row):
             lines.append(f"agent finished, not processed: {attempt}, task {task}")
             continue
         idle_min = agent_watch.idle_minutes(attempt, row, now)

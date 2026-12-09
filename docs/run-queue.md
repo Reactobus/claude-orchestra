@@ -132,6 +132,25 @@ says so, and local runs need the `home:` prefix.
 `.claude/orchestra.json` (off by default); it reads only this project's session logs (`LQ_NO_LIMITWAKE=1` disables the call). When the account hits a
 usage limit, it records the reset time and, after the reset, wakes the stopped sessions.
 
+## Stall wake-up
+
+`scripts/stallwake.py` runs from the watcher once a minute, after `limitwake.py`. It does nothing unless
+`stallwake.enabled` is true in `.claude/orchestra.json` (off by default; `LQ_NO_STALLWAKE=1` disables the call). It
+reads the ladder journal and this project's agent journals and lists two kinds of agents:
+
+- silent: the ladder attempt is running, the agent has not ended, and its journal has not changed for
+  `stallwake.silent_minutes` (40);
+- not processed: the agent has ended its turn, the attempt is still open, and the orchestrator sent the agent no
+  SendMessage after the agent's last journal write.
+
+If the list is not empty and the last alarm is at least `stallwake.alarm_minutes` (30) old, the watcher writes one
+line to `alerts.log` (`STALL ...`) and makes a short `claude -p` call with the tools ListAgents and SendMessage only,
+which sends the alarm text to the orchestrator session. No call while the account is on a usage limit (the line is
+still written). The check of processes on the build VM is not part of it: `vm.sh status` reports idle CPU, not the
+growth of a log, so it cannot tell a stalled job from a busy one.
+
+The "not processed" test is shared with the after-compaction block (`after_compact.finished_unprocessed`).
+
 ## Changing the queue
 
 1. The queue file in use is shared by all sessions, so replace it atomically: copy the new version next to it and

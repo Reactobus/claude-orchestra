@@ -65,6 +65,9 @@ DEFAULTS: dict[str, Any] = {
     "queue.watchdog_task": "",               # Task Scheduler job name of the watchdog; empty - do not install the job
     "queue.stall_min": 20,                   # run --progress: the output did not change for N min - the tree is killed as a hang (LQ_STALL_S)
     "limitwake.enabled": False,              # wake-up of sessions stopped by an account usage limit (scripts/limitwake.py); off by default, reads only this project's session logs
+    "stallwake.enabled": False,              # stall watch over the orchestrator's agents (scripts/stallwake.py): silent or not processed; off by default
+    "stallwake.silent_minutes": 40,          # stallwake.py: agent journal unchanged for N minutes while running - "silent"
+    "stallwake.alarm_minutes": 30,           # stallwake.py: at most one alarm (alerts.log + wake-up of the orchestrator) per N minutes
     "machines.build_host": "",               # SSH name from ~/.ssh/config; empty - no remote machine
     "machines.build_user_dir": "",
     "machines.remote.enabled": False,        # poll the remote build machine (orphans.py, vm.sh status); off - do not poll

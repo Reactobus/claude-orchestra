@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.40
+
+- Stall watch: `scripts/stallwake.py`, run by the queue watcher once a minute after `limitwake.py`. Off by default
+  (`stallwake.enabled`). It lists orchestrator agents that are silent (ladder attempt running, agent not ended, its
+  journal unchanged for `stallwake.silent_minutes`, default 40) and agents that ended without a SendMessage after their
+  last write and with the ladder attempt still open. If a list is not empty and the last alarm is at least
+  `stallwake.alarm_minutes` old (default 30), one `STALL` line goes to `alerts.log` and the orchestrator session gets
+  one SendMessage through a short `claude -p` call. No call while the account is on a usage limit.
+- Shared test: `after_compact.finished_unprocessed(row)` is the "agent finished, not processed" test of the
+  after-compaction block and of the stall watch.
+- Not included: a check of processes on a build VM (`vm.sh status` reports idle CPU, not log growth).
+- Tests: `tests/test_stallwake.py` (silent and unprocessed agents, a SendMessage before and after the end, closed
+  attempts, other projects' journals ignored, one alarm per window, names of the orchestrator session only, no call
+  on a usage limit, switch off, sanitized alarm text).
+
 ## 0.10.39
 
 - Allow guard: `hooks/impl/allow_guard.py` (PreToolUse Bash and PowerShell, subagent session only). A command that

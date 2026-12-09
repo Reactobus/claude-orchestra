@@ -160,6 +160,9 @@ queue holders killed by the watcher, worktrees with unmerged work, old unmerged 
 `scripts/limitwake.py` (run by the watcher) notices sessions stopped by an account usage limit and wakes them after
 the reset. Off by default: set `"limitwake": {"enabled": true}` in `.claude/orchestra.json`. It reads and wakes only
 the sessions of the current project.
+`scripts/stallwake.py` (run by the watcher, 0.10.40) warns the orchestrator about agents that are silent for 40 minutes
+or that finished without a SendMessage or a closed ladder attempt. Off by default: `"stallwake": {"enabled": true}`.
+See `docs/run-queue.md`, "Stall wake-up".
 
 ## Requirements
 

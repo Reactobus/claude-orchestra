@@ -390,6 +390,7 @@ case "$1" in
       [ -n "$PYW" ] || { echo "lockq: no Python found" >&2; exit 2; }
     else PYW=${LQ_PYTHONW:-$PYMC}; fi
     LW=${LQ_LIMITWAKE:-$SD/limitwake.py}
+    SW=${LQ_STALLWAKE:-$SD/stallwake.py}
     # memory guard (scripts/memguard.ps1): only when page.port > 0 (the project has a page server to protect)
     PGPORT=$(bash "$SD/config.sh" get page.port 2>/dev/null); case "$PGPORT" in ''|*[!0-9]*) PGPORT=0;; esac
     i=0
@@ -399,6 +400,8 @@ case "$1" in
       [ $((i % 4)) = 0 ] && [ -z "$LQ_NO_MEMGUARD" ] && [ "$PGPORT" -gt 0 ] && [ "$LQ_OS" = win ] && { pwsh -NoProfile -WindowStyle Hidden -File "$(cygpath -w "$MG")" -StateDir "$(cygpath -w "$D")" -Port "$PGPORT" >/dev/null 2>&1 & }
       # wake-up after an account usage limit - once a minute (scripts/limitwake.py), at most 6 min
       [ $((i % 2)) = 0 ] && [ -z "$LQ_NO_LIMITWAKE" ] && lq_timeout 360 "$PYW" "$LW" >/dev/null 2>&1
+      # stall watch over the orchestrator agents - once a minute (scripts/stallwake.py, off by default)
+      [ -z "$LQ_NO_STALLWAKE" ] && lq_timeout 360 "$PYW" "$SW" >/dev/null 2>&1
       i=$((i + 1)); sleep 30
     done;;
   status)
