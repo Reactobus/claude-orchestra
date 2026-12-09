@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.32
+
+- Public push guard: a Git Bash working folder (`/c/...`) is converted to the Windows form (`C:/...`) before the
+  check runs. Before, the folder reached `git -C` as `c:/c/...`, the check failed and the push was refused.
+
 ## 0.10.31
 
 - Agent-created model files: the new hook `agent_registry.py` records in `<paths.state_dir>/agent-created.jsonl` the
