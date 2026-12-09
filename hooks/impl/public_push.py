@@ -151,16 +151,27 @@ def _unquote(text: str) -> str:
     return text[1:-1] if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'" else text
 
 
+MSYS_DRIVE_RE = re.compile(r"^/([A-Za-z])(?=/|$)(.*)$")
+
+
+def _native_path(path: str) -> str:
+    """Git Bash path `/c/Users/...` -> `C:/Users/...` (what git and os.path expect on Windows); other paths unchanged."""
+    m = MSYS_DRIVE_RE.match(path)
+    if not m:
+        return path
+    return f"{m.group(1).upper()}:{m.group(2) or '/'}"
+
+
 def _push_dir(cmd: str, cwd: str) -> str:
     """Folder the push runs in: `cd <dir>` before the push and `git -C <dir>` both count (relative to the hook cwd)."""
     m = PUSH_RE.search(cmd)
-    folder = cwd
+    folder = _native_path(cwd)
     cds = re.findall(r"""(?:^|[;&|(\n])\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|]+)""", cmd[:m.start()])
     if cds:
-        folder = os.path.join(folder, _unquote(cds[-1]))
+        folder = os.path.join(folder, _native_path(_unquote(cds[-1])))
     dash_c = re.search(r"""\s-C\s+("[^"]*"|'[^']*'|[^\s;&|]+)""", m.group(0))
     if dash_c:
-        folder = os.path.join(folder, _unquote(dash_c.group(1)))
+        folder = os.path.join(folder, _native_path(_unquote(dash_c.group(1))))
     return folder
 
 

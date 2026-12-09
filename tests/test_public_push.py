@@ -165,3 +165,32 @@ def test_shell_write_to_approval_state_is_guarded(tmp_path):
     cfg = config.load(proj)
     cmd = "python -c \"open('x/public_review.jsonl','a').write('{}')\""
     assert guard.check(cmd, cfg, None, None)[0] is False
+
+
+def _git_bash_form(path: Path) -> str:
+    """The same folder as Git Bash writes it: C:\\Users\\x -> /c/Users/x."""
+    drive, rest = os.path.splitdrive(str(path))
+    return "/" + drive.rstrip(":").lower() + rest.replace("\\", "/")
+
+
+def test_native_path_converts_git_bash_drive_paths_only():
+    assert pp._native_path("/c/Users/example/repo") == "C:/Users/example/repo"
+    assert pp._native_path("/d") == "D:/"
+    assert pp._native_path("C:/Users/example/repo") == "C:/Users/example/repo"
+    assert pp._native_path("/usr/share") == "/usr/share"
+
+
+def test_push_dir_same_folder_for_posix_and_windows_cwd(repo):
+    posix = _git_bash_form(repo)
+    cmd = "git push origin main"
+    assert Path(pp._push_dir(cmd, posix)) == Path(pp._push_dir(cmd, str(repo))) == repo
+    # cd and git -C given as Git Bash paths: no doubled drive (c:/c/...)
+    assert Path(pp._push_dir(f"cd {posix} && {cmd}", "C:/somewhere")) == repo
+    assert Path(pp._push_dir(f"git -C {posix} push origin main", "C:/somewhere")) == repo
+
+
+def test_check_push_runs_with_git_bash_cwd(repo):
+    # Before the fix the POSIX cwd reached `git -C` as c:/c/... and the check raised CheckError (fail-closed).
+    commit(repo, "b.txt", "two\n")
+    reason = pp.check_push("git push origin main", _git_bash_form(repo), Cfg([REPO]))
+    assert reason and "scripts/public_review.sh\" show" in reason
