@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.37
+
+- Agent watch: `hooks/impl/agent_watch.py` (UserPromptSubmit and SessionStart, main session only) adds an `AGENT CHECK`
+  line to the context for each running agent with a problem, at most one line per agent per `agent_watch.repeat_minutes`
+  (15). Three conditions: silent (the agent journal has not changed for `agent_watch.silent_minutes`, 60), running
+  without an end for `agent_watch.running_hours` (3), context above 85% of `ladder.context_warn_tokens` (300000 x 85%).
+  A silent agent also gets an `AGENT SILENT` line in `alerts.log` of the queue. Switch: `hooks.agent_watch`.
+- The compaction "agents" block (`after_compact.py`) takes its rows and idle time from the same module; its threshold
+  stays `after_compact.silent_minutes`.
+- Tests: `tests/test_agent_watch.py` (silent, under-threshold, running, context at 85%, ended attempts, throttle,
+  thresholds from settings, subagent session silent, hook output).
+
 ## 0.10.36
 
 - A branch squash-merged into `origin/main` is deleted without a yes. The branch counts as merged when, for every file

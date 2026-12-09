@@ -331,6 +331,7 @@ On by default:
 |---|---|---|
 | doctor.py | SessionStart | reports hooks duplicated between the project and the plugin; one line when auto-update of the plugin's marketplace is off (`doctor.autoupdate_hint: false` silences it) |
 | watchd_install.py | SessionStart | registers the queue watcher task (Windows, only with `queue.watchdog_task`) |
+| agent_watch.py | UserPromptSubmit, SessionStart | `AGENT CHECK` line for each running agent that is silent for 60 min, running for 3 h, or over 85% of `ladder.context_warn_tokens`; one line per agent per 15 min; a silent agent also goes to `alerts.log`; switch `hooks.agent_watch` |
 | after_compact.py | SessionStart (compact) | restores the role after context compaction; sets the compact mark only in an orchestrator session (a Skill `orchestrator` call or an agent launch with a `LADDER:` line in the transcript) and puts the model ladder table into the text |
 | request_ledger.py | UserPromptSubmit, Stop, SessionStart (startup, compact) | orchestrator sessions only: records the owner's requests as open rows in `output/orchestrator/requests.jsonl`; blocks the end of the turn once when a row is older than `ledger.grace_min`; lists the open rows at session start. Close with `scripts/ledger.sh` |
 | compact_skill_gate.py | PreToolUse (Agent, SendMessage), PostToolUse (Skill, Read) | after compaction, denies agent launches and messages until the orchestrator skill is re-read (Skill or Read of SKILL.md) |

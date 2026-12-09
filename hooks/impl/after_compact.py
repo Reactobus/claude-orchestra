@@ -21,25 +21,14 @@ TIME_BUDGET_S = 2.5  # the "agents" block takes at most 3 s together with the re
 
 def agent_lines(cfg, now: float | None = None) -> list[str]:
     """The "agents" block (0.7.7): ladder attempts still in running that have already ended (field ended) or
-    are silent: the agent journal `agent-<id>.jsonl` has not changed for longer than `after_compact.silent_minutes`.
-    An attempt's row is the last record for that attempt in attempts.jsonl (the file is append-only)."""
-    import transcript
+    are silent: the agent journal has not changed for longer than `after_compact.silent_minutes`.
+    The rows and the idle time come from the shared module agent_watch (0.10.37)."""
+    import agent_watch
     started = time.monotonic()
     now = time.time() if now is None else now
-    path = Path(os.environ.get("LADDER_LIVE") or cfg.path("paths.state_dir") / "ladder") / "attempts.jsonl"
-    if not path.is_file():
-        return []
     silent = float(cfg.get("after_compact.silent_minutes"))
-    latest: dict[str, dict] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            row = json.loads(line)
-        except Exception:
-            continue
-        if isinstance(row, dict) and row.get("attempt"):
-            latest[str(row["attempt"])] = row
     lines: list[str] = []
-    for attempt, row in latest.items():
+    for attempt, row in agent_watch.attempt_rows(cfg).items():
         if time.monotonic() - started > TIME_BUDGET_S or len(lines) >= MAX_AGENT_LINES:
             break
         if row.get("outcome") != "running":
@@ -48,11 +37,8 @@ def agent_lines(cfg, now: float | None = None) -> list[str]:
         if row.get("ended"):
             lines.append(f"agent finished, not processed: {attempt}, task {task}")
             continue
-        journal = transcript.find_subagent_transcript(attempt)
-        if journal is None:
-            continue
-        idle_min = (now - journal.stat().st_mtime) / 60
-        if idle_min >= silent:
+        idle_min = agent_watch.idle_minutes(attempt, row, now)
+        if idle_min is not None and idle_min >= silent:
             lines.append(f"agent silent for {int(idle_min)} min: {attempt}, task {task}")
     return lines
 

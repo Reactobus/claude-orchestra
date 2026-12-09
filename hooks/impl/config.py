@@ -48,6 +48,10 @@ DEFAULTS: dict[str, Any] = {
     "ledger.file": "output/orchestrator/requests.jsonl",  # append-only JSONL of the requests; relative - from the project folder
     "ledger.grace_min": 10,                  # an open request older than N minutes blocks the end of the turn once
     "after_compact.silent_minutes": 30,      # "agents" block after compaction: running without a journal entry for more than N minutes - "silent"
+    "agent_watch.silent_minutes": 60,       # agent_watch.py: journal unchanged for N minutes - "silent" (also a line in alerts.log)
+    "agent_watch.running_hours": 3,          # agent_watch.py: an attempt running without an end for N hours
+    "agent_watch.repeat_minutes": 15,        # agent_watch.py: at most one line per agent in N minutes
+    "hooks.agent_watch": True,               # UserPromptSubmit, SessionStart: AGENT CHECK lines for silent, long-running, bloated agents
     "hooks.protected_dirs": [],              # folders where models are read-only (empty - only output/ and tests/fixtures)
     "hooks.model_extensions": [],            # extensions of read-only files (without the dot), e.g. ["stl", "obj"]; empty - no such protection
     "hooks.model_exempt_dirs": ["output", "tests/fixtures"],
