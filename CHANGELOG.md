@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.38
+
+- Acceptance check: `ladder.py close ID --outcome accepted` needs `--check "<requirement> => <evidence>"` (repeatable).
+  The requirement is the owner's words; the evidence is what the orchestrator saw itself (command output, a number
+  from a file, a preview, a hash), at least 15 characters and not an empty word (`ladder.check_empty_words`: done, ok,
+  the Russian words for "done" and "verified", agent report, and its Russian form; compared without case). With a request ledger, the number of checks
+  is at least the number of owner requests that carry the task (a request's `task` field or a closed row with
+  resolution `task N`) and were opened after the end of the task's last accepted attempt (all of them if none was
+  accepted yet). The refusal prints their texts (200 characters) and a line on how to close a request that is not
+  about the attempt. Without requests, one check is enough.
+  Pairs are stored in the attempt record (`checks`) and shown by `report` in one line per attempt. Escalated and
+  abandoned attempts need no check. Switch: `ladder.accept_checks` (default `true`).
+- Tests: `tests/test_ladder_hook.py` (accepted needs a check, empty and malformed evidence refused, count follows the
+  task's requests, latest ledger state, other outcomes, switch off, report line).
+
 ## 0.10.37
 
 - Agent watch: `hooks/impl/agent_watch.py` (UserPromptSubmit and SessionStart, main session only) adds an `AGENT CHECK`

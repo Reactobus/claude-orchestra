@@ -44,6 +44,8 @@ DEFAULTS: dict[str, Any] = {
     "ladder.enforce": False,                 # refuse background executors without a valid LADDER line (hook-pre); False - only the accounting
     "ladder.context_warn_tokens": 300000,    # agent context peak above which report writes "context bloated"
     "ladder.ask_on_user_order": True,        # the owner named the model in their last message and the ladder refuses it: ask (not a silent deny)
+    "ladder.accept_checks": True,            # close --outcome accepted needs --check "<requirement> => <evidence>": one per owner request of the task (ladder.py)
+    "ladder.check_empty_words": ["done", "ok", "готово", "проверено", "agent report", "отчёт агента"],  # evidence refused as not a proof (compared without case)
     "ledger.enabled": True,                  # request ledger: owner requests of an orchestrator session are recorded and must be closed (request_ledger.py)
     "ledger.file": "output/orchestrator/requests.jsonl",  # append-only JSONL of the requests; relative - from the project folder
     "ledger.grace_min": 10,                  # an open request older than N minutes blocks the end of the turn once

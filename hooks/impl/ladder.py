@@ -13,6 +13,7 @@ Commands (`.claude/hooks/py.sh ladder.py <command>`):
   start   --attempt ID --task N --class C --step S --model M --effort E [--prev ID] [--file F]
   close   ID --outcome accepted|escalated|abandoned [--rounds N] [--violation kind:note]... [--findings N]
           [--questions N] [--tests P/F] [--reason TEXT] [--notes TEXT] --economy TEXT (required, 15+ chars)
+          [--check "<requirement> => <evidence>"]... (accepted: one per owner request of the task, at least one)
   collect [ID | --all-running | --all] [--file F]
   report  [--file F]
   export  --csv PATH [--file F]
@@ -108,13 +109,18 @@ AUTO_KEYS = ("input_tokens", "cache_read_tokens", "cache_creation_tokens", "outp
              "first_call_tokens", "calls_under_100k", "calls_under_100k_share", "avg_context_tokens")
 RECORD_KEYS = ("schema", "attempt", "task", "class", "step", "model", "effort", "prev_attempt", "started", "ended",
                "outcome", "escalate_reason", "rounds_red", "violations", "orchestrator_findings", "questions",
-               "tests", "notes", "economy", "auto", "override")
+               "tests", "notes", "economy", "checks", "auto", "override")
 # agent context size at peak, above which report writes "context bloated" (key ladder.context_warn_tokens)
 CONTEXT_WARN_TOKENS = int(_CFG.get("ladder.context_warn_tokens"))
 # threshold of a "short" API call for calls_under_100k: a request below 100 000 tokens
 SMALL_CALL_TOKENS = 100_000
 # minimum length of the "economy" note on close
 ECONOMY_MIN = 15
+# close --check "<requirement> => <evidence>": switch and the words refused as evidence (config.py)
+ACCEPT_CHECKS = bool(_CFG.get("ladder.accept_checks"))
+CHECK_EMPTY = {str(w).strip().casefold() for w in _CFG.get("ladder.check_empty_words")}
+CHECK_EVIDENCE_MIN = 15
+REQUEST_TEXT_SHOWN = 200
 
 
 # ---------- scale and classes ----------
@@ -388,6 +394,83 @@ def cmd_start(a):
     print(f"start {a.attempt} task={a.task} class={a.class_} step={a.step} -> {path.name}")
 
 
+def parse_checks(raw):
+    """--check values "<requirement> => <evidence>" -> [{"requirement", "evidence"}]. Both parts non-empty; the
+    evidence is at least CHECK_EVIDENCE_MIN characters and not an empty word (ladder.check_empty_words).
+    The evidence is what the orchestrator saw itself (command output, a number from a file, a preview, a hash)."""
+    pairs = []
+    for item in raw or []:
+        req, sep, ev = item.partition("=>")
+        req, ev = req.strip(), ev.strip()
+        if not sep or not req or not ev:
+            sys.exit(f"--check {item!r}: expected \"<requirement> => <evidence>\" with both parts non-empty")
+        if len(ev) < CHECK_EVIDENCE_MIN or ev.casefold() in CHECK_EMPTY:
+            sys.exit(f"--check {item!r}: evidence {ev!r} is not a proof - write what you saw yourself "
+                     f"(command output, a number from a file, a preview, a hash), at least {CHECK_EVIDENCE_MIN} "
+                     "characters; words like done, ok, verified, agent report are refused")
+        pairs.append({"requirement": req, "evidence": ev})
+    return pairs
+
+
+def _epoch(value):
+    """Epoch seconds of a ledger ts (a number) or of an attempt's ended (ISO 8601, "Z" suffix); None if unknown."""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def last_accepted_end(task, skip_attempt=None):
+    """Epoch seconds of the end of the latest accepted attempt of this task (None - there is none)."""
+    ends = []
+    for p in targets():
+        for r in read_jsonl(p):
+            if str(r.get("task")) == str(task) and r.get("outcome") == "accepted" and r.get("attempt") != skip_attempt:
+                e = _epoch(r.get("ended"))
+                if e is not None:
+                    ends.append(e)
+    return max(ends) if ends else None
+
+
+def owner_requests(task, since=None):
+    """(id, text) of the owner's requests (ledger.file) that carry this task: the row's task field, or a closed
+    row whose resolution is "task N". The latest state of each request id counts. With `since` (epoch seconds of
+    the last accepted attempt of the task) only requests opened after it count; a request without a usable ts counts."""
+    latest = {}
+    for row in read_jsonl(ROOT / _CFG.get("ledger.file")):
+        if row.get("id"):
+            latest[str(row["id"])] = row
+    out = []
+    for rid, row in latest.items():
+        if str(row.get("task") or "") != str(task) and str(row.get("resolution") or "") != f"task {task}":
+            continue
+        ts = _epoch(row.get("ts"))
+        if since is not None and ts is not None and ts <= since:
+            continue
+        out.append((rid, str(row.get("text") or "")))
+    return out
+
+
+def require_checks(checks, task, since=None):
+    """accepted: at least one --check, and at least one per owner request of the task (after its last accepted
+    attempt). Refusal lists the requests and says what to do with a request that is not about this attempt."""
+    requests = owner_requests(task, since) if ACCEPT_CHECKS else []
+    need = max(1, len(requests))
+    if len(checks) >= need:
+        return
+    msg = [f"close: outcome accepted needs {need} --check (got {len(checks)}).",
+           "Format: --check \"<what the owner asked> => <what you saw yourself>\". The evidence is not the agent's "
+           "report: command output, a number from a file, a preview, a hash.",
+           "Example: --check \"5 screens, marked figures only => 15 names in the list, unmarked figure 7 absent\""]
+    if requests:
+        msg.append(f"Owner requests of task {task}, one --check for each:")
+        msg += [f"  {i}. {text[:REQUEST_TEXT_SHOWN]}" for i, (_, text) in enumerate(requests, 1)]
+    msg.append("A request that is not about this attempt: close it in the ledger as answered or with its own task.")
+    sys.exit("\n".join(msg))
+
+
 def cmd_close(a):
     economy = (a.economy or "").strip()
     if len(economy) < ECONOMY_MIN:
@@ -408,12 +491,16 @@ def cmd_close(a):
             viol.append({"kind": kind, "note": note.strip()})
         if a.outcome == "escalated" and not a.reason:
             sys.exit("escalated needs --reason (criterion 1-5 and text)")
+        checks = parse_checks(a.check)
+        if a.outcome == "accepted" and ACCEPT_CHECKS:
+            require_checks(checks, rec.get("task"), last_accepted_end(rec.get("task"), a.attempt))
         rec.update({
             "outcome": a.outcome, "ended": rec.get("ended") or now_iso(),
             "escalate_reason": a.reason or rec.get("escalate_reason"),
             "violations": viol if a.violation is not None else rec.get("violations", []),
             "notes": a.notes if a.notes is not None else rec.get("notes", ""),
             "economy": economy,
+            "checks": checks if a.check is not None else rec.get("checks", []),
         })
         if a.rounds is not None:
             rec["rounds_red"] = a.rounds
@@ -658,6 +745,9 @@ def cmd_report(a):
             warn = " | context bloated" if peak is not None and peak > CONTEXT_WARN_TOKENS else ""
             print(f"      context at peak {_fmt(peak)}{warn}")
             print(f"      economy: {r.get('economy') or 'not recorded'}")
+            pairs = r.get("checks") or []
+            print("      checks: " + (" | ".join(f"{c.get('requirement')} => {c.get('evidence')}" for c in pairs)
+                                      if pairs else "not recorded"))
             if r.get("escalate_reason"):
                 print(f"      escalation: {r['escalate_reason']}")
             if r.get("override"):
@@ -1059,6 +1149,7 @@ def build_parser():
     c.add_argument("--reason")
     c.add_argument("--notes")
     c.add_argument("--economy")
+    c.add_argument("--check", action="append")
     k = sub.add_parser("collect")
     k.add_argument("attempt", nargs="?")
     k.add_argument("--all-running", action="store_true")

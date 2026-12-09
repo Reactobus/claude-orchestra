@@ -97,7 +97,8 @@ Schema 1 (field `schema` = 1): `attempt` (agent id), `task`, `class`, `step` (1-
 `escalate_reason` (criterion 1-5 and text), `rounds_red`, `violations` (`{kind, note}`; kind: script-edit,
 hook-bypass, stale-main, main-copy, false-done, other), `orchestrator_findings`, `questions`, `tests`
 (`{passed, failed}`), `notes`, `economy` (one or two sentences: where the attempt spent more than needed and what the
-fix is, or "nothing extra: <why>"; mandatory on `close`), `auto`.
+fix is, or "nothing extra: <why>"; mandatory on `close`), `checks` (`{requirement, evidence}` pairs from `close --check`;
+required for `accepted`), `auto`.
 
 `auto` is filled by the collector from the agent's transcript: `input_tokens`, `cache_read_tokens`,
 `cache_creation_tokens`, `output_tokens`, `thinking_tokens`, `api_calls`, `tool_calls`, `tool_errors`, `hook_blocks`,
@@ -114,8 +115,10 @@ Tool: `hooks/impl/ladder.py` (run with `bash hooks/run.sh ladder.py <command>`):
 
 - `start --attempt ID --task N --class C --step S --model M --effort E [--prev ID]` - writes a `running` record;
 - `close ID --outcome accepted|escalated|abandoned [--rounds N] [--violation kind:note]... [--findings N]
-  [--questions N] [--tests P/F] [--reason TEXT] --economy TEXT` - the outcome plus `auto` collection (`escalated`
-  needs `--reason`; `--economy` is mandatory, `close` refuses without it or if it is shorter than 15 characters);
+  [--questions N] [--tests P/F] [--reason TEXT] --economy TEXT [--check "<requirement> => <evidence>"]...` - the outcome plus `auto` collection (`escalated`
+  needs `--reason`; `--economy` is mandatory, `close` refuses without it or if it is shorter than 15 characters;
+  `accepted` needs one `--check` per owner request of the task, at least one; the evidence is what the orchestrator saw
+  itself, at least 15 characters, not an empty word; stored as `checks`, see `ladder.accept_checks`);
 - `collect [ID | --all-running | --all] [--file F]` - recompute `auto` from the transcript;
 - `report` - text by class: steps, accepted minimum, tokens, thinking, errors, violations;
 - `export --csv PATH` - flat table, one row per attempt, `auto` expanded into `auto_*` columns;

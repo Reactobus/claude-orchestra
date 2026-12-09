@@ -379,6 +379,119 @@ def test_close_refuses_without_economy(env):
     assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["outcome"] == "running"
 
 
+GOOD_CHECK = "five screens, marked figures only => 15 names in the list, unmarked figure 7 absent"
+
+
+def _ledger(tmp, rows):
+    path = tmp / "output" / "orchestrator" / "requests.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+
+
+def _start_task(tmp):
+    _write_transcript(tmp, AGENT)
+    p = ladder.build_parser()
+    ladder.cmd_start(p.parse_args(["start", "--attempt", AGENT, "--task", "77", "--class", "hooks", "--step", "1",
+                                   "--model", "haiku", "--effort", "low"]))
+    return p
+
+
+def _close(p, *extra):
+    ladder.cmd_close(p.parse_args(["close", AGENT, "--economy", "no excess: one edit pass and one test run", *extra]))
+
+
+def test_accepted_needs_a_check(env):
+    p = _start_task(env)
+    with pytest.raises(SystemExit, match="needs 1 --check"):
+        _close(p, "--outcome", "accepted")
+    assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["outcome"] == "running"
+    _close(p, "--outcome", "accepted", "--check", GOOD_CHECK)
+    rec = ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]
+    assert rec["outcome"] == "accepted"
+    assert rec["checks"] == [{"requirement": "five screens, marked figures only",
+                              "evidence": "15 names in the list, unmarked figure 7 absent"}]
+
+
+def test_check_refuses_empty_words_and_bad_format(env):
+    p = _start_task(env)
+    for bad, text in [("requirement => done", "not a proof"), ("requirement => Отчёт агента", "not a proof"),
+                      ("requirement => short ev", "not a proof"), ("no separator here", "expected"),
+                      (" => 15 names in the list here", "expected"), ("requirement => ", "expected")]:
+        with pytest.raises(SystemExit, match=text):
+            _close(p, "--outcome", "accepted", "--check", bad)
+    assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["outcome"] == "running"
+
+
+def test_checks_count_follows_owner_requests_of_the_task(env):
+    _ledger(env, [
+        {"id": "r1", "ts": 1, "status": "open", "task": "77", "text": "Build the scene from five screens"},
+        {"id": "r2", "ts": 2, "status": "closed", "resolution": "task 77", "text": "Check the names " + "x" * 300},
+        {"id": "r3", "ts": 3, "status": "closed", "resolution": "task 999", "text": "someone else's request"},
+    ])
+    p = _start_task(env)
+    with pytest.raises(SystemExit) as err:
+        _close(p, "--outcome", "accepted", "--check", GOOD_CHECK)
+    text = str(err.value)
+    assert "needs 2 --check (got 1)" in text
+    assert "1. Build the scene from five screens" in text and "2. Check the names" in text
+    assert "someone else's request" not in text and "x" * 201 not in text
+    assert "A request that is not about this attempt: close it in the ledger as answered or with its own task." in text
+    _close(p, "--outcome", "accepted", "--check", GOOD_CHECK, "--check", "second file => hash a1b2c3d4 matches")
+    assert len(ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["checks"]) == 2
+
+
+def test_requests_before_the_last_accepted_attempt_do_not_count(env):
+    """A multi-part task: the second attempt counts only the requests opened after the first accepted one ended."""
+    _ledger(env, [
+        {"id": "r1", "ts": 1000, "status": "open", "task": "77", "text": "Build the scene from five screens"},
+        {"id": "r2", "ts": 2000, "status": "closed", "resolution": "task 77", "text": "Check the list of names"},
+    ])
+    ladder.LIVE_DIR.mkdir(parents=True, exist_ok=True)
+    # the first part, accepted at 1500 s (epoch): its ended is an ISO 8601 string, as close writes it
+    ladder.write_jsonl(ladder.LIVE_DIR / "attempts.jsonl",
+                       [{"attempt": "b0", "task": "77", "outcome": "accepted", "ended": "1970-01-01T00:25:00Z"}])
+    p = _start_task(env)
+    with pytest.raises(SystemExit) as err:
+        _close(p, "--outcome", "accepted")
+    text = str(err.value)
+    assert "needs 1 --check (got 0)" in text
+    assert "1. Check the list of names" in text and "Build the scene" not in text
+    _close(p, "--outcome", "accepted", "--check", GOOD_CHECK)
+    assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[-1]["outcome"] == "accepted"
+
+
+def test_latest_ledger_state_counts(env):
+    _ledger(env, [
+        {"id": "r1", "ts": 1, "status": "open", "task": "77", "text": "first request"},
+        {"id": "r1", "ts": 2, "status": "closed", "resolution": "answered", "text": "first request"},
+    ])
+    p = _start_task(env)
+    _close(p, "--outcome", "accepted", "--check", GOOD_CHECK)  # the request was closed as answered: not counted
+    assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["outcome"] == "accepted"
+
+
+def test_escalated_and_abandoned_need_no_check(env):
+    p = _start_task(env)
+    _close(p, "--outcome", "abandoned")
+    assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["outcome"] == "abandoned"
+
+
+def test_switch_off_skips_the_count(env, monkeypatch):
+    monkeypatch.setattr(ladder, "ACCEPT_CHECKS", False)
+    _ledger(env, [{"id": "r1", "ts": 1, "status": "open", "task": "77", "text": "request"}])
+    p = _start_task(env)
+    _close(p, "--outcome", "accepted")
+    assert ladder.read_jsonl(ladder.LIVE_DIR / "attempts.jsonl")[0]["outcome"] == "accepted"
+
+
+def test_report_shows_checks_in_one_line(env, capsys):
+    p = _start_task(env)
+    _close(p, "--outcome", "accepted", "--check", GOOD_CHECK)
+    capsys.readouterr()
+    ladder.cmd_report(p.parse_args(["report"]))
+    assert f"      checks: {GOOD_CHECK}" in capsys.readouterr().out
+
+
 def test_peak_context_is_max_per_call(env):
     """peak_context_tokens is the maximum per call (input + read cache + write cache), not a sum."""
     path = _write_transcript(env, AGENT)

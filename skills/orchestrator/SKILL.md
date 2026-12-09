@@ -41,6 +41,8 @@ or, after context compaction, the orchestrator session must restore its role.
 
 - An executor does not commit or merge without the orchestrator's "ok"; the orchestrator's "ok" for a set of files is
   permission for that set only.
+- Acceptance of an executor attempt (`ladder.py close --outcome accepted`) needs one `--check "<owner requirement> => <evidence>"`
+  per owner request of the task; the evidence is what you saw yourself (command output, a number from a file, a preview, a hash), not the agent's report.
 - Before merging: `git status` of the main copy is empty, the branch is based on `origin/main`, project checks are green.
 - After merging: clean up the working copy (`bash "${CLAUDE_PLUGIN_ROOT}/scripts/worktree_remove.sh"`), update the board, close the task.
 

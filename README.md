@@ -209,6 +209,8 @@ Key groups:
   context warning threshold, `ladder.ask_on_user_order` (default `true`): when the owner's last message names the model
   of a refused launch (fable, opus, sonnet, haiku), the refusal is an `ask` window (or, in `bypassPermissions` where a
   hook's `ask` shows no window, a deny that makes the model call AskUserQuestion); `false` - always a plain deny.
+- `ladder.accept_checks` (default `true`) and `ladder.check_empty_words`: the acceptance check of `ladder.py close`
+  (see above) and the words refused as evidence.
 - `ledger.*`: request ledger (0.10.7): `ledger.enabled` (default `true`), the file of requests
   (`ledger.file`, default `output/orchestrator/requests.jsonl`), and `ledger.grace_min` (default 10): an open request
   older than that blocks the end of the turn once. Close a request with `bash <plugin>/scripts/ledger.sh close <id>
@@ -279,7 +281,9 @@ python "<plugin>/hooks/impl/ladder.py" export --csv F  # flat table, one row per
 | Start -> accepted | step the class started on and the step that was accepted |
 | Verdict | one-line conclusion for the class |
 
-Other commands: `start`, `close ID --outcome accepted|escalated|abandoned --economy TEXT`, `collect`, `orch`,
+Other commands: `start`, `close ID --outcome accepted|escalated|abandoned --economy TEXT` (an `accepted` close needs one
+`--check "<requirement> => <evidence>"` per owner request of the task; the evidence is what the orchestrator saw itself,
+not the agent's report; switch `ladder.accept_checks`), `collect`, `orch`,
 `snapshot`. Token and error numbers are collected from agent transcripts, never typed by hand.
 
 ## Heavy-run queue
