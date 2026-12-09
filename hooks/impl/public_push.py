@@ -20,7 +20,8 @@ Why the full patch and not the net diff: a leak added in one commit and removed 
 `git log -p` shows every added line of every commit of the range.
 
 Fail-closed: when `public_push.repos` is not empty and the check of a push command fails, the push is denied.
-State: `public_review.jsonl` in the plugin state folder (outside the repository).
+State: `public_review.jsonl` in `<CLAUDE_PLUGIN_DATA>/state` (outside the repository). The CLI refuses show and approve
+without CLAUDE_PLUGIN_DATA; the push denial prints it as a prefix for the owner's commands.
 """
 from __future__ import annotations
 
@@ -37,7 +38,11 @@ from typing import Any
 import config
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-PUSH_RE = re.compile(r"\bgit\b[^;&|\n]*?\bpush\b")
+# A push is a `git push` in command position: at the start of a line, after ; & | ( ` or a newline, or as the
+# argument of `bash -c "..."` / `eval "..."`. Only git's own options (-C <dir>, -c key=value, --flags) may stand
+# between `git` and `push`, so `git commit -m "... push ..."` and `echo 'git push'` are not pushes.
+GIT_OPTIONS = r"""(?:\s+(?:-C|-c)\s+(?:"[^"]*"|'[^']*'|[^\s;&|"']+)|\s+--?[A-Za-z][\w.-]*(?:=\S*)?)*"""
+PUSH_RE = re.compile(r"""(?:^|[;&|(`\n]|(?:-c|eval)\s+["'])\s*git(?:\.exe)?""" + GIT_OPTIONS + r"""\s+push(?![\w-])""")
 APPROVE_RE = re.compile(r"public_review\.(?:sh|py)[^;&|\n]*?\sapprove\b")
 LOG_NAME = "public_review.jsonl"
 
@@ -272,9 +277,17 @@ def check_push(cmd: str, cwd: str, cfg: Any, rows: list[dict] | None = None) -> 
         f"public push blocked: {repo} gets {len(commits)} commit(s) and the main session has not approved "
         f"the range {rng} for this HEAD.",
         "Read the full patch of the range (the owner's session, not a subagent):",
-        f"  bash \"${{CLAUDE_PLUGIN_ROOT}}/scripts/public_review.sh\" show \"{cwd}\" {rng}",
-        "Then approve with the SHOW-HASH it prints. A new HEAD needs a new show and approve.",
+        f"  {_env_prefix()}bash \"${{CLAUDE_PLUGIN_ROOT}}/scripts/public_review.sh\" show \"{cwd}\" {rng}",
+        "Then approve with the SHOW-HASH it prints, with the same CLAUDE_PLUGIN_DATA prefix. "
+        "A new HEAD needs a new show and approve.",
     ])
+
+
+def _env_prefix() -> str:
+    """`CLAUDE_PLUGIN_DATA="<folder>" ` for the owner's shell. The hook reads its state from
+    <CLAUDE_PLUGIN_DATA>/state; a shell without the variable would write to another folder (0.10.33)."""
+    base = os.environ.get("CLAUDE_PLUGIN_DATA", "")
+    return f'CLAUDE_PLUGIN_DATA="{base}" ' if base else ""
 
 
 def _deny(reason: str) -> None:
@@ -283,6 +296,11 @@ def _deny(reason: str) -> None:
 
 
 def _cli(argv: list[str]) -> int:
+    if argv[1] in ("show", "approve") and not os.environ.get("CLAUDE_PLUGIN_DATA"):
+        # Without the variable show and approve write to another folder than the hook reads: refuse, do not guess.
+        print("error: CLAUDE_PLUGIN_DATA is not set. Run the command with the CLAUDE_PLUGIN_DATA=\"...\" prefix "
+              "printed in the push denial message (the hook's state folder).", file=sys.stderr)
+        return 2
     try:
         if argv[1] == "show" and len(argv) == 4:
             return show(argv[2], argv[3])

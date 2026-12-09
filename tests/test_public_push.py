@@ -18,6 +18,14 @@ import public_push as pp  # noqa: E402
 REPO = "reactobus/claude-orchestra"
 
 
+@pytest.fixture(autouse=True)
+def plugin_data(tmp_path, monkeypatch):
+    """The state folder of the hook and of the owner's script: a temporary one, never the real plugin data."""
+    data = tmp_path / "plugin-data"
+    monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(data))
+    return data
+
+
 class Cfg:
     def __init__(self, repos, words_file=""):
         self.values = {"public_push.repos": repos, "public_push.private_words_file": words_file}
@@ -194,3 +202,78 @@ def test_check_push_runs_with_git_bash_cwd(repo):
     commit(repo, "b.txt", "two\n")
     reason = pp.check_push("git push origin main", _git_bash_form(repo), Cfg([REPO]))
     assert reason and "scripts/public_review.sh\" show" in reason
+
+
+TEXT_ONLY = [
+    "echo 'note: the public push guard is on' >> notes.txt",
+    'git commit -m "docs: public push guard"',
+    "sed -i 's/send/push/' notes.md",
+    'echo "run git push later"',
+    "grep -n 'push' hooks/impl/public_push.py",
+    'git commit -m "fix: explain why git push is refused"',
+]
+
+
+@pytest.mark.parametrize("cmd", TEXT_ONLY)
+def test_text_mentioning_push_is_not_a_push(repo, cmd):
+    assert pp.PUSH_RE.search(cmd) is None
+    assert pp.check_push(cmd, str(repo), Cfg([REPO])) is None
+
+
+PUSH_COMMANDS = [
+    "git push origin main",
+    "git push origin main && echo done",
+    "echo ok; git push origin main",
+    "true || git push origin main",
+    "echo ok | git push origin main",
+    "(git push origin main)",
+    "git.exe push origin main",
+    "git -c user.name=x push origin main",
+    'bash -c "git push origin main"',
+]
+
+
+@pytest.mark.parametrize("cmd", PUSH_COMMANDS)
+def test_real_push_in_command_position_is_caught(repo, cmd):
+    commit(repo, "b.txt", "two\n")
+    assert pp.PUSH_RE.search(cmd) is not None
+    try:
+        reason = pp.check_push(cmd, str(repo), Cfg([REPO]))
+    except pp.CheckError:
+        reason = "fail-closed"  # a check that cannot run denies the push too
+    assert reason
+
+
+def test_git_dash_C_push_is_caught_from_any_folder(repo, tmp_path):
+    commit(repo, "b.txt", "two\n")
+    assert pp.PUSH_RE.search(f'git -C "{repo}" push origin main') is not None
+    assert pp.check_push(f'git -C "{repo}" push origin main', str(tmp_path), Cfg([REPO])) is not None
+
+
+def test_cli_refuses_show_without_plugin_data(repo, tmp_path):
+    """Without CLAUDE_PLUGIN_DATA the script would write to a folder the hook does not read: it refuses."""
+    commit(repo, "b.txt", "two\n")
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PLUGIN_DATA"}
+    res = subprocess.run([sys.executable, str(IMPL / "public_push.py"), "show", str(repo), "HEAD~1..HEAD"],
+                         capture_output=True, text=True, env=env)
+    assert res.returncode == 2
+    assert "CLAUDE_PLUGIN_DATA is not set" in res.stderr
+    assert not (tmp_path / "plugin-data").exists() or not list((tmp_path / "plugin-data").rglob("*.jsonl"))
+
+
+def test_denial_prints_the_hook_state_folder_prefix(repo, plugin_data, monkeypatch):
+    commit(repo, "b.txt", "two\n")
+    reason = pp.check_push("git push origin main", str(repo), Cfg([REPO]))
+    assert f'CLAUDE_PLUGIN_DATA="{plugin_data}" bash' in reason
+
+
+def test_approval_from_owner_shell_is_seen_by_the_hook(repo, plugin_data, capsys):
+    """show and approve with the same CLAUDE_PLUGIN_DATA write the file the hook reads (state/public_review.jsonl)."""
+    commit(repo, "b.txt", "two\n")
+    base = pp._rev(str(repo), "origin/main")
+    head = pp._rev(str(repo), "HEAD")
+    assert pp.show(str(repo), f"{base}..HEAD") == 0
+    digest = capsys.readouterr().out.split("SHOW-HASH: ")[1].split()[0]
+    assert pp.approve(str(repo), f"{base}..{head}", digest) == 0
+    assert (plugin_data / "state" / "public_review.jsonl").is_file()
+    assert pp.check_push("git push origin main", str(repo), Cfg([REPO])) is None

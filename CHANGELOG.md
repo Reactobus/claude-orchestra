@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.33
+
+- Public push guard: only a real `git push` in command position is checked (start of a line, after `;`, `&&`, `||`,
+  `|`, `(`, inside `bash -c "..."` or `eval "..."`, with git's own options such as `-C <dir>`). Text that only
+  mentions push (`echo '... push ...'`, `git commit -m "... push ..."`, `sed` scripts) is no longer denied with
+  "No such remote".
+- Public push guard, approval state: `scripts/public_review.sh show` and `approve` need `CLAUDE_PLUGIN_DATA` and
+  refuse without it. The push denial prints the `CLAUDE_PLUGIN_DATA="..."` prefix of the hook's state folder, so the
+  approval is written where the hook reads it. Before, a shell without the variable wrote to another folder and the
+  approval never took effect.
+- Tests: `tests/test_public_push.py` covers text that mentions push, real pushes in command position, the CLI refusal
+  without the variable, and a show and approve round trip through the hook's state folder.
+
 ## 0.10.32
 
 - Public push guard: a Git Bash working folder (`/c/...`) is converted to the Windows form (`C:/...`) before the
