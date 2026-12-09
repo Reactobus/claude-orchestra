@@ -169,15 +169,63 @@ def _merged_into_origin(branch: str, cwd: str) -> bool:
         return False
 
 
-def git_lift(pipes, cwd: str) -> list[str] | None:
-    """The objects the owner's yes must name for the git operations of this command. [] - only merged branches are
-    deleted (no yes needed). None - a command that is never lifted: reset --hard, rebase, force push, clean -f,
-    stash clear, filter-branch, an alias, `restore :/` or a pathspec other than `.`, `checkout --force`, a stash drop
-    without an exact stash@{N}, or any git operation this function does not know."""
+CD_NAMES = {"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
+POP_NAMES = {"popd", "pop-location"}
+DYNAMIC_TARGET = re.compile(r"[$`%~*?]")
+
+
+def _resolve_folder(base, target):
+    """Folder a relative or absolute target names, seen from `base`; None when unknown (no base, a variable, a
+    substitution, `cd -`). Git Bash `/c/...` is read as `C:/...`."""
+    if base is None or target is None or not target or target == "-" or DYNAMIC_TARGET.search(target):
+        return None
+    m = re.match(r"^/([A-Za-z])/(.*)$", target)
+    if m:
+        target = m.group(1).upper() + ":/" + m.group(2)
+    if re.match(r"^(?:[A-Za-z]:|/|\\\\)", target):
+        return os.path.normpath(target)
+    return os.path.normpath(os.path.join(base, target))
+
+
+def _git_folder(args, base):
+    """The folder a git command runs in: the folder before it, moved by each `-C <dir>` (git applies them in turn).
+    None when a `-C` target is unknown."""
+    cur, i = base, 0
+    while i < len(args) and args[i][0].startswith("-"):
+        if args[i][0] == "-C":
+            if i + 1 >= len(args) or args[i + 1][1]:
+                return None
+            cur = _resolve_folder(cur, args[i + 1][0])
+            i += 2
+        else:
+            i += 2 if args[i][0] in GIT_GLOBAL_ARG else 1
+    return cur
+
+
+def git_lift(pipes, cwd: str, raw_cmd: str = "") -> list[str] | None:
+    """The objects the owner's yes must name for the git operations of this command. Each git stage runs in its own
+    folder (the folder of the session, moved by `cd`/`pushd`/`Set-Location` before it in this command, and by `-C`).
+    The names are the object and that folder: [branch, folder], [stash@{N}, folder], [folder]. [] - only branches
+    merged into origin/main are deleted (no yes needed). None - never lifted: reset --hard, rebase, force push,
+    clean -f, stash clear, filter-branch, an alias, `restore :/` or a pathspec other than `.`, `checkout --force`,
+    a stash drop without an exact stash@{N}, a folder that cannot be told (variable, substitution, subshell), or any
+    git operation this function does not know."""
     names: list[str] = []
+    folder: str | None = cwd
+    in_subshell = "(" in raw_cmd or ")" in raw_cmd  # `(cd x) && git ...`: the cd is not kept after the subshell
     for pipe in pipes:
         for stage in pipe:
             name, args, _dyn = cmdparse.head_args(stage)
+            if name in CD_NAMES:
+                targets = [w for w in args if not w[0].startswith("-")]
+                if len(pipe) > 1 or in_subshell or not targets or targets[0][1]:
+                    folder = None
+                else:
+                    folder = _resolve_folder(folder, targets[0][0])
+                continue
+            if name in POP_NAMES:
+                folder = None
+                continue
             if name != "git":
                 continue
             found = git_findings(args)
@@ -185,22 +233,25 @@ def git_lift(pipes, cwd: str) -> list[str] | None:
                 continue
             sub, sargs, configs = _git_parts(args)
             words = [w[0] for w in sargs]
-            if len(found) != 1 or configs:
+            here = _git_folder(args, folder)
+            if len(found) != 1 or configs or here is None:
                 return None
             kind = found[0]
             if kind == "git branch -D":
                 branches = [w for w in words if not w.startswith("-")]
                 if not branches:
                     return None
-                names += [b for b in branches if not _merged_into_origin(b, cwd)]
+                for b in branches:
+                    if not _merged_into_origin(b, here):
+                        names += [b, here]
             elif kind == "git stash drop/clear":
                 if sub != "stash" or len(words) != 2 or words[0] != "drop" or not STASH_REF.match(words[1]):
                     return None
-                names.append(words[1])
+                names += [words[1], here]
             elif kind == GIT_REVERT:
                 if sub not in ("checkout", "restore") or not all(w in RESTORE_ALL or w.startswith("-") for w in words):
                     return None
-                names.append(cwd)
+                names.append(here)
             else:
                 return None
     return names
@@ -682,12 +733,12 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         git_found = [f for f in found if f.startswith(("git", GIT_REVERT))]
         if git_found:
             # Three kinds are lifted by the owner's yes naming the exact object (git_lift); the rest never is.
-            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd())
+            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd(), cmd)
             if needs is None or (needs and not owner_approval.named_approved(payload, cfg, needs)):
                 return block("destructive git commands (reset --hard / rebase / force push / clean -f / stash clear) "
                              "require explicit approval: " + "; ".join(git_found) + ". Show the command and ask first. "
                              "Branch deletion, stash drop and restoring the working folder are lifted by the owner's "
-                             "yes in chat that names this exact branch, stash@{N} or folder (his prompt or the answer "
+                             "yes in chat that names this exact branch, stash@{N} or folder (the owner's prompt or the answer "
                              "of a question dialog), one yes per command. Clean-up of a branch merged into origin/main "
                              "needs no yes.")
             lifted = lifted or bool(needs)

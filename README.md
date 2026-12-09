@@ -396,13 +396,16 @@ questions file is no evidence. Parent folders, `.`, `..`, `~`, masks, variables 
 the evidence the marker does nothing (`guard.owner_approved_bypass` is the switch, false by default). Hard denials
 (git rewrite, prod, secret folders) are never lifted. `owner_approval.py` holds the check.
 
-Three git operations are lifted by a yes that names the exact object, with the marker: `git branch -D <branch>`, `git
-stash drop stash@{N}` (an exact ref; a bare `stash drop` is refused), and `git checkout .` / `git restore .` (the
-object is the working folder, named by its full path). The yes is the owner's prompt or the newest answer of an
-AskUserQuestion dialog after it; the answer must start with an approval word and carry no negation, and the dialog text
-must name the object. A branch already merged into `origin/main` (ancestor, or the same patches by `git cherry`) is
-deleted without a yes. `reset --hard`, rebase, force push, `clean -f`, `checkout --force`, `stash clear` and history
-rewrites are never lifted, whatever the yes says. Each yes lifts one command.
+Three git operations are lifted by a yes that names the exact object, no marker needed: `git branch -D <branch>`,
+`git stash drop stash@{N}` (an exact ref; a bare `stash drop` is refused), and `git checkout .` / `git restore .`.
+Each git stage runs in its own folder: the session folder, moved by `cd`, `pushd`, `Set-Location` before it in the same
+command and by `git -C <dir>`. The yes must name the object and that folder (full path, any spelling). A folder that
+cannot be told (a variable, a substitution, a subshell) is refused. The yes is the owner's prompt or the newest answer
+of an AskUserQuestion dialog after it; the answer must start with an approval word and carry no negation, and the dialog
+text must name the object. A branch already merged into `origin/main` (ancestor, or the same patches by `git cherry`) is
+deleted without a yes, checked in the folder the command runs in. `reset --hard`, rebase, force push, `clean -f`,
+`checkout --force`, `stash clear` and history rewrites are never lifted, whatever the yes says. Each yes lifts one
+command, compound commands included.
 
 ## Troubleshooting
 

@@ -315,7 +315,7 @@ def _in_text(name: str, texts: list[str]) -> bool:
 
 
 def named_approved(payload: dict | None, cfg, names: list[str], now: float | None = None) -> bool:
-    """True when the owner's yes names every object of `names`: in his last prompt (the window of approved()) or in
+    """True when the owner's yes names every object of `names`: in the owner's last prompt (the window of approved()) or in
     the newest AskUserQuestion answer after it. Not spent yet (consume spends it). Used for git objects (guard.py)."""
     objects = [str(n).strip() for n in names if str(n).strip()]
     if not objects:

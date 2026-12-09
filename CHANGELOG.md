@@ -3,10 +3,12 @@
 ## 0.10.34
 
 - Owner's yes for three git operations: `git branch -D <branch>`, `git stash drop stash@{N}` and `git checkout .` /
-  `git restore .` are lifted by the `# owner-approved` marker when the owner's yes names the exact object: the branch,
-  the exact stash ref, or the working folder's full path. The yes can be the owner's prompt or the newest answer of an
-  AskUserQuestion dialog (the answer must start with an approval word and carry no negation; the dialog text must name
-  the object). Before, a yes in a dialog never counted, so the owner's approval of a named deletion still stopped.
+  `git restore .` are lifted when the owner's yes names the exact object and its folder: the branch, the exact stash
+  ref, or the working folder's full path. No marker is needed. The yes can be the owner's prompt or the newest answer of
+  an AskUserQuestion dialog (the answer must start with an approval word and carry no negation; the dialog text must
+  name the object). Before, a yes in a dialog never counted, so the owner's approval of a named deletion still stopped.
+- Folder of each git stage: `git -C <dir>`, and `cd`, `pushd`, `Set-Location` before it in the same command, are
+  followed; a folder that cannot be determined (variable, substitution, subshell) is refused.
 - A branch fully merged into `origin/main` (ancestor, or the same patches by `git cherry`) is deleted without a yes.
 - Not lifted, whatever the yes says: `reset --hard`, rebase, force push, `clean -f`, `checkout --force`, `stash clear`,
   history rewrites, aliases, and a pathspec other than `.`.
