@@ -38,11 +38,12 @@ from typing import Any
 import config
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-# A push is a `git push` in command position: at the start of a line, after ; & | ( ` or a newline, or as the
-# argument of `bash -c "..."` / `eval "..."`. Only git's own options (-C <dir>, -c key=value, --flags) may stand
-# between `git` and `push`, so `git commit -m "... push ..."` and `echo 'git push'` are not pushes.
+# A push is a `git` word followed only by git's own options (-C <dir>, -c key=value, --flags) and then `push`,
+# anywhere in the command: `env X=1 git push`, `time git push`, `xargs git push`, `bash -c "git push"` all count.
+# Text that does not have `git` right before `push` is not a push (`git diff a..fix/x-push-y`, `echo 'a push'`).
+# The cost of a false positive is a denied push with a message, so a doubt counts as a push (`echo 'git push'`).
 GIT_OPTIONS = r"""(?:\s+(?:-C|-c)\s+(?:"[^"]*"|'[^']*'|[^\s;&|"']+)|\s+--?[A-Za-z][\w.-]*(?:=\S*)?)*"""
-PUSH_RE = re.compile(r"""(?:^|[;&|(`\n]|(?:-c|eval)\s+["'])\s*git(?:\.exe)?""" + GIT_OPTIONS + r"""\s+push(?![\w-])""")
+PUSH_RE = re.compile(r"""\bgit(?:\.exe)?""" + GIT_OPTIONS + r"""\s+push(?![\w-])""")
 APPROVE_RE = re.compile(r"public_review\.(?:sh|py)[^;&|\n]*?\sapprove\b")
 LOG_NAME = "public_review.jsonl"
 

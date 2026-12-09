@@ -2,10 +2,10 @@
 
 ## 0.10.33
 
-- Public push guard: only a real `git push` in command position is checked (start of a line, after `;`, `&&`, `||`,
-  `|`, `(`, inside `bash -c "..."` or `eval "..."`, with git's own options such as `-C <dir>`). Text that only
-  mentions push (`echo '... push ...'`, `git commit -m "... push ..."`, `sed` scripts) is no longer denied with
-  "No such remote".
+- Public push guard: a push is a `git` word followed only by git's own options (such as `-C <dir>`, `-c key=value`)
+  and then `push`, anywhere in the command, so `env`, `time`, `xargs`, `command` and `bash -c "..."` wrappers do not
+  hide it. Text without `git` right before `push` (`echo '... push ...'`, `git diff a..fix/x-push-y`, `sed` scripts) is
+  no longer denied with "No such remote". A doubt counts as a push: `echo 'git push'` is denied.
 - Public push guard, approval state: `scripts/public_review.sh show` and `approve` need `CLAUDE_PLUGIN_DATA` and
   refuse without it. The push denial prints the `CLAUDE_PLUGIN_DATA="..."` prefix of the hook's state folder, so the
   approval is written where the hook reads it. Before, a shell without the variable wrote to another folder and the

@@ -207,10 +207,10 @@ def test_check_push_runs_with_git_bash_cwd(repo):
 TEXT_ONLY = [
     "echo 'note: the public push guard is on' >> notes.txt",
     'git commit -m "docs: public push guard"',
+    'git commit -m "fix: push guard for the owner"',
+    "git diff a..fix/x-push-y",
     "sed -i 's/send/push/' notes.md",
-    'echo "run git push later"',
     "grep -n 'push' hooks/impl/public_push.py",
-    'git commit -m "fix: explain why git push is refused"',
 ]
 
 
@@ -230,6 +230,12 @@ PUSH_COMMANDS = [
     "git.exe push origin main",
     "git -c user.name=x push origin main",
     'bash -c "git push origin main"',
+    "env X=1 git push origin main",
+    "time git push origin main",
+    "xargs git push origin main",
+    "command git push origin main",
+    "echo 'git push'",
+    'git commit -m "fix: git push guard" && git push origin main',
 ]
 
 
