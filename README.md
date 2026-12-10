@@ -7,7 +7,8 @@ Paste this into Claude Code (terminal, VS Code, Cursor or another editor with th
 Steps for the agent:
 
 1. Find the `claude` command. Try `claude --version` first. If it is not on `PATH` (usual inside an editor
-   extension), use the copy bundled with the extension: the newest
+   extension), use the copy bundled with the extension: the one with the highest version number (compare the
+   numbers, not the text: 2.1.340 is newer than 2.1.99) of
    `anthropic.claude-code-*/resources/native-binary/claude` (`claude.exe` on Windows) under `~/.vscode/extensions`,
    `~/.vscode-insiders/extensions`, `~/.cursor/extensions` or `~/.windsurf/extensions`.
 2. Run, with that command:
@@ -23,7 +24,9 @@ Steps for the agent:
 5. Tell the user to run `/reload-plugins` (or open a new session) and then say "orchestrator, come". The hooks load
    only after that.
 
-If no `claude` command can be found, ask the user to type these two lines in the chat instead of step 2:
+If no `claude` command can be found, ask the user to type these two lines in the chat instead of step 2. Install
+them into the same scope as step 2 (`project`): in the `/plugin install` dialog choose the project scope, the one that
+`--scope project` selects; a user-scope install would put the plugin in every project.
 
 ```
 /plugin marketplace add Reactobus/claude-orchestra
@@ -449,7 +452,6 @@ prompt or in that question. One yes lifts one command: the reply is then spent (
 questions file is no evidence. Parent folders, `.`, `..`, `~`, masks, variables and roots are never approved. Without
 the evidence the marker does nothing (`guard.owner_approved_bypass` is the switch, false by default). Hard denials
 (git rewrite, prod, secret folders) are never lifted. `owner_approval.py` holds the check.
-
 Three git operations are lifted by a yes that names the exact object, no marker needed: `git branch -D <branch>`,
 `git stash drop stash@{N}` (an exact ref; a bare `stash drop` is refused), and `git checkout .` / `git restore .`.
 Each git stage runs in its own folder: the session folder, moved by `cd`, `pushd`, `Set-Location` before it in the same
