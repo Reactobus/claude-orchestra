@@ -274,7 +274,7 @@ def test_fresh_file_from_write_is_recorded(tmp_path):
 
 def test_pasted_block_then_yes_line_with_path_above_lifts_the_marker(tmp_path):
     cfg, _ = project(tmp_path)
-    reply = ("Сцена для Артура. Скрины из проверки, сохранены вместе с отчётом.\n"
+    reply = ("Сцена для клиента. Скрины из проверки, сохранены вместе с отчётом.\n"
              "Тестовый файл D:\\models\\Archive\\2026\\probe_box.stl не нужен после проверки.\n"
              "Список кадров прилагаю отдельно.\n"
              "да удали. Измени хук чтобы мог удалять сам")
