@@ -1,6 +1,6 @@
 {
   "name": "orchestra-kit",
-  "version": "0.10.42",
+  "version": "0.10.43",
   "description": "Orchestration of parallel Claude Code sessions: orchestrator and executor roles, a model ladder, a queue for heavy runs with a watcher, command guards, and a doctor against duplicated hooks.",
   "author": {
     "name": "Reactobus"

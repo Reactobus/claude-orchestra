@@ -268,11 +268,13 @@ Key groups:
 - `machines.*`: remote build machine (`machines.remote.enabled`, host, work dir, `machines.remote.commands`: which
   commands `lockq.sh run` sends there) and the night window.
 - `api_secret_echo_guard.extra_hosts`: extra host regexes treated as sensitive.
-- `public_push.repos`: list of `owner/name` public repositories (empty - the guard is silent). A `git push` to one of
+- `public_push.repos`: list of `owner/name` public repositories (default `reactobus/claude-orchestra`, so a project
+  without the key is checked too; empty - the guard is silent). A `git push` to one of
   them is denied until the main session has read the full patch of the range (`scripts/public_review.sh show <dir> <a>..<b>`)
   and approved it with the printed hash (`approve <dir> <a>..<b> <hash>`); a subagent cannot approve. A new HEAD needs a new approval.
   `public_push.private_words_file` (default `~/.claude/orchestra-private-words.txt`, outside the repository): one word per
-  line; a match in the added lines, commit messages or authors of the pushed commits denies the push (the word is not printed).
+  line; a match in the added lines, commit messages or authors of the commits the push adds denies the push (the word is
+  not printed). A new branch is scanned only for commits not yet on the remote.
   Without Python the push is denied (fail-closed).
 - `evidence.labels`, `cold_reader.extra_terms`, `command_evidence.*`, `self_learning.watch_paths`,
   `hook_placement.*`, `clock.*`, `page.port`, `orphans.*`, `doctor.autoupdate_hint`.

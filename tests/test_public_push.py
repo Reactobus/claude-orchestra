@@ -283,3 +283,47 @@ def test_approval_from_owner_shell_is_seen_by_the_hook(repo, plugin_data, capsys
     assert pp.approve(str(repo), f"{base}..{head}", digest) == 0
     assert (plugin_data / "state" / "public_review.jsonl").is_file()
     assert pp.check_push("git push origin main", str(repo), Cfg([REPO])) is None
+
+
+def _words(tmp_path, text="quuxmarker\n"):
+    words = tmp_path / "words.txt"
+    words.write_text("# invented test list\n" + text, encoding="utf-8")
+    return str(words)
+
+
+def test_default_list_checks_the_public_repo_without_project_key(repo, tmp_path, monkeypatch):
+    """The 09.12 miss (0.10.31): the project had no public_push.repos, the default was empty, the push passed silently.
+    The default now names the plugin's public repository, so the word check runs in any project."""
+    proj = tmp_path / "proj"
+    (proj / ".claude").mkdir(parents=True)
+    (proj / ".claude" / "orchestra.json").write_text(
+        json.dumps({"public_push": {"private_words_file": _words(tmp_path)}}), encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(proj))
+    import config  # noqa: E402 - from hooks/impl, path set at the top
+    cfg = config.load(proj)
+    assert REPO in [str(x).lower() for x in cfg.get("public_push.repos")]
+    commit(repo, "leak.txt", "path quuxmarker/x\n")
+    reason = pp.check_push("git push origin main", str(repo), cfg)
+    assert reason and "private word" in reason
+    assert "quuxmarker" not in reason
+
+
+def test_new_branch_does_not_rescan_published_history(repo, tmp_path):
+    """A word already in published main must not block a new branch whose own commits are clean."""
+    words = _words(tmp_path)
+    commit(repo, "old.txt", "quuxmarker in published history\n")
+    git(repo, "update-ref", "refs/remotes/origin/main", pp._rev(str(repo), "HEAD"))
+    git(repo, "checkout", "-q", "-b", "feature")
+    commit(repo, "b.txt", "two\n")
+    reason = pp.check_push("git push origin feature", str(repo), Cfg([REPO], words))
+    assert reason is not None and "has not approved" in reason  # approval still applies
+    assert "private word" not in reason
+
+
+def test_new_branch_with_word_in_its_own_commit_is_denied(repo, tmp_path):
+    words = _words(tmp_path)
+    git(repo, "checkout", "-q", "-b", "feature")
+    commit(repo, "leak.txt", "path quuxmarker/x\n")
+    reason = pp.check_push("git push origin feature", str(repo), Cfg([REPO], words))
+    assert reason and "private word" in reason
+    assert "quuxmarker" not in reason

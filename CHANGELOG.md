@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.43
+
+- Public push guard: the default `public_push.repos` is the plugin's own public repository (`reactobus/claude-orchestra`).
+  The default was empty, so a project without the key was not checked at all (the guard was silent, not failing).
+  Now any project is checked.
+- Public push guard: a new branch scans only the commits the push adds (not yet on any remote-tracking ref of the
+  remote). Before, the whole history of a new branch was scanned, so a word in published main blocked every new branch.
+  The approval range for a new branch is unchanged (the whole history).
+- Tests: the default list checks a project without the key; a new branch with a word only in published history is not
+  denied by the word check; a word in a new branch's own commit is still denied.
+
 ## 0.10.42
 
 - Reference check placeholder `{name}` (the last part of the path, the job id): a scene names a job as

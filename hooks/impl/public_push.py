@@ -1,12 +1,14 @@
 #!/usr/bin/env python
 """Guard of pushes to public repositories.
 
-Only repositories listed in `public_push.repos` (owner/name; empty list - the guard is silent).
+Only repositories listed in `public_push.repos` (owner/name; the default is the plugin's public repository, so the
+guard does not depend on which project the session runs in; an empty list - the guard is silent).
 
 Hook mode (no argument, PreToolUse[Bash|PowerShell]): a `git push` to a listed repository is checked:
   1. private words: lines of the owner's word list (a file outside the repository,
-     `public_push.private_words_file`) in the added lines, commit messages or authors of the pushed commits.
-     A match denies the push; the word itself is not printed.
+     `public_push.private_words_file`) in the added lines, commit messages or authors of the commits the push adds
+     (not yet on the remote; a new branch does not rescan the published history). A match denies the push; the word
+     itself is not printed.
   2. approval: the range <remote>/<branch>..HEAD (or the whole history of HEAD for a new branch) must be approved
      by the main session for the exact current HEAD. Without approval the push is denied with the `show` command.
   3. an approve call from a subagent (the hook data has `agent_id`) is denied.
@@ -259,16 +261,23 @@ def check_push(cmd: str, cwd: str, cfg: Any, rows: list[dict] | None = None) -> 
     if not head:
         raise CheckError(f"the source of the push does not resolve: {src}")
     base = "" if is_url else _rev(cwd, f"{remote}/{dst}")
-    exclude = [base] if base else [f"--remotes={remote}"]
-    commits = [c for c in _git(cwd, "rev-list", head, "--not", *exclude).split() if c]
+    # Commits already on the remote are not new: the word check scans only what this push adds. An existing branch:
+    # base..head. A new branch: head minus every remote-tracking ref of the remote (0.10.43; before, the whole history
+    # of a new branch was scanned, so a word in published main blocked every new branch). A URL names no ref: all.
+    if base:
+        not_args = ["--not", base]
+    elif is_url:
+        not_args = []
+    else:
+        not_args = ["--not", f"--remotes={remote}"]
+    commits = [c for c in _git(cwd, "rev-list", head, *not_args).split() if c]
     if not commits:
         return None
-    a = base or EMPTY_TREE
-    rev_args = _range_args(a, head)
-    hit = _private_hit(cwd, rev_args, _private_words(str(cfg.get("public_push.private_words_file") or "")))
+    hit = _private_hit(cwd, [head, *not_args], _private_words(str(cfg.get("public_push.private_words_file") or "")))
     if hit:
         return (f"public push blocked: a private word from the owner's list is in the pushed text ({hit}). "
                 "The word is not printed. Remove it from the commits of this branch and push again.")
+    a = base or EMPTY_TREE  # the approval range is the whole history of a new branch (unchanged)
     if rows is None:
         rows = _load_rows()
     if _approved(rows, repo, a, head):

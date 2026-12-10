@@ -109,7 +109,7 @@ DEFAULTS: dict[str, Any] = {
     "clock.interval_minutes": 15,            # PostToolUse: at most once per N minutes within one turn
     "project.check_command": "",             # project check command after an edit (post_edit_check); empty - do not run
     # --- package 2 (0.7.0)
-    "public_push.repos": [],                 # owner/name of public repositories: a push there needs the main session's approval (public_push.py); empty - silent
+    "public_push.repos": ["reactobus/claude-orchestra"],  # owner/name of public repositories: a push there needs the main session's approval (public_push.py); the default is this plugin's public repo, so a project without the key is checked too (0.10.43); empty - silent
     "public_push.private_words_file": "~/.claude/orchestra-private-words.txt",  # owner's private words, one per line, outside the repository; a match in a push - deny; missing file - silent
     "clickup.list_id": "",                   # ClickUp list for recording a finished task (reminder text)
     "clickup.assignee_id": "",               # default assignee

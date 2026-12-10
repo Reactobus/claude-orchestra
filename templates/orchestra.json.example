@@ -15,7 +15,7 @@
     "shell_repo_writes_exempt": ["output", "{tmp}", "*/.claude/errors", "**/.claude/errors/**"]
   },
   "public_push": {
-    "repos": [],
+    "repos": ["reactobus/claude-orchestra"],
     "private_words_file": "~/.claude/orchestra-private-words.txt"
   },
   "limitwake": {"enabled": false},
