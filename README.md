@@ -1,3 +1,35 @@
+# Install with an AI agent
+
+Paste this into Claude Code (terminal, VS Code, Cursor or another editor with the Claude Code extension):
+
+> Install the plugin from https://github.com/Reactobus/claude-orchestra for this project.
+
+Steps for the agent:
+
+1. Find the `claude` command. Try `claude --version` first. If it is not on `PATH` (usual inside an editor
+   extension), use the copy bundled with the extension: the newest
+   `anthropic.claude-code-*/resources/native-binary/claude` (`claude.exe` on Windows) under `~/.vscode/extensions`,
+   `~/.vscode-insiders/extensions`, `~/.cursor/extensions` or `~/.windsurf/extensions`.
+2. Run, with that command:
+
+   ```
+   claude plugin marketplace add Reactobus/claude-orchestra
+   claude plugin install orchestra-kit@claude-orchestra --scope project
+   ```
+
+3. Turn on auto-update: `marketplace add` writes `extraKnownMarketplaces.claude-orchestra` into
+   `~/.claude/settings.json`; add `"autoUpdate": true` next to its `source` (see "Turn on auto-update" below).
+4. Add `output/orchestrator/` to the project's `.gitignore`.
+5. Tell the user to run `/reload-plugins` (or open a new session) and then say "orchestrator, come". The hooks load
+   only after that.
+
+If no `claude` command can be found, ask the user to type these two lines in the chat instead of step 2:
+
+```
+/plugin marketplace add Reactobus/claude-orchestra
+/plugin install orchestra-kit@claude-orchestra
+```
+
 # Turn on auto-update
 
 Auto-update of a third-party marketplace is off by default. Add this object to `.claude/settings.json` of the project or to
