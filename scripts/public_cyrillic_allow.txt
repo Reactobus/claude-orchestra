@@ -4,6 +4,7 @@
 # A new file with Cyrillic outside this list fails CI.
 CHANGELOG.md
 README.md
+hooks/impl/artifact_question.py
 hooks/impl/clickup.py
 hooks/impl/code_claim_evidence.py
 hooks/impl/cold_reader.py
@@ -28,6 +29,7 @@ hooks/impl/start_work_scope.py
 skills/executor/SKILL.md
 skills/orchestrator/SKILL.md
 tests/test_agent_registry.py
+tests/test_artifacts.py
 tests/test_ask_on_user_order.py
 tests/test_audit_approval_guard_tail.py
 tests/test_audit_behaviour.py

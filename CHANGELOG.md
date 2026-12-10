@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.42
+
+- Reference check placeholder `{name}` (the last part of the path, the job id): a scene names a job as
+  `"job": "<id>"`, so the project's check greps for that as well. Job folders named by a scene are kept
+  (tests `test_job_named_by_synthetic_scene_is_kept`, `test_job_with_compact_json_scene_reference_is_kept`).
+- Test artifacts: `hooks/impl/artifacts.py` and `scripts/artifacts.sh` record what the agent created
+  (`add <path> --task N --agent NAME`, `<paths.state_dir>/artifacts.jsonl`) and remove it after the merge
+  (`clean --task N`, `--dry-run`, `list`). Accepted paths are inside `artifacts.roots`; a model file, a mask, a variable,
+  `..` or a forbidden root is refused. `clean` removes a path only when the project's `artifacts.reference_check` argv
+  finds no reference (exit 0); without that check nothing is removed. The record is written by this module only.
+- Guard: a recursive `rm` of a registered, unreferenced artifact (every path of the command) needs no question; the
+  deletion syntax rules of `deletion.recursive_allowed` still apply. The record file is protected from shell writes.
+- Stop hook `hooks/impl/artifact_question.py`: a reply that asks to delete a recorded artifact or a folder in
+  `artifacts.test_roots` is blocked once per turn. Switch: `hooks.artifact_question` (default `true`).
+- Keys: `artifacts.roots`, `artifacts.reference_check`, `artifacts.test_roots`, `hooks.artifact_question`.
+- Tests: `tests/test_artifacts.py` (add accepts and refuses, clean removes unreferenced only, dry run, no check -
+  nothing removed, guard allow and refusals, shell write to the record refused, Stop block and silence).
+  A file that a project job's `source.json` (field `path`) names is kept: the reference check must look at the jobs.
+
 ## 0.10.41
 
 - Stall watch, build machine: `vm.sh jobs` (new subcommand, one SSH call; the same JOB lines are in `vm.sh status`)

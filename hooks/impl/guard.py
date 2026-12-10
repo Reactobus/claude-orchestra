@@ -34,11 +34,12 @@ import shell_repo_writes  # noqa: E402  (shell writes into tracked git files; gu
 import guard_decision  # noqa: E402  (ask / deny output for decisions left to the owner)
 import owner_approval  # noqa: E402  (the owner's recent yes in chat: evidence for the marker, 0.10.23)
 import agent_registry  # noqa: E402  (files the agent created: a plain rm of them needs no question, 0.10.31)
+import artifacts  # noqa: E402  (the agent's test artifacts: a recursive rm of unreferenced ones needs no question, 0.10.42)
 
 MAX_COMMAND_CHARS = 65536  # a longer command is refused without parsing (the parser is linear; this bounds the work)
 # The model does not write the protected settings from shell either (Edit/Write: class_start_guard.py)
 PROTECTED_FILE = re.compile(r"orchestra\.json|delete-allow\.txt|own-test-files\.txt|presence\.json|public_review\.jsonl"
-                            r"|agent-created\.jsonl", re.I)
+                            r"|agent-created\.jsonl|artifacts\.jsonl", re.I)
 
 
 def norm(p: str) -> str:
@@ -775,6 +776,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         # the owner's recent approval naming every deleted path lifts the ban (owner_approval.py), like the marker
         # of a model file below; the hard bans above are not lifted
         recursive_ok = deletion.recursive_allowed(cmd, read_lines(cfg.path("hooks.delete_allow_file")))
+        # the agent's own registered test artifacts, unreferenced (artifacts.py, 0.10.42): no question
+        if not recursive_ok:
+            recursive_ok = artifacts.recursive_allowed(cmd, cfg)
         if not recursive_ok and marker:
             named = _delete_args(pipes)
             recursive_ok = bool(named) and owner_approval.approved(payload, cfg, named)

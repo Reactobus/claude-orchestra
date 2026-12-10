@@ -115,7 +115,7 @@ def test_template_is_english_and_valid():
 def test_plugin_metadata_is_english_and_versioned():
     plugin = json.load(open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8"))
     market = json.load(open(os.path.join(ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8"))
-    assert plugin["version"] == "0.10.40" and plugin["keywords"]
+    assert plugin["version"] == "0.10.42" and plugin["keywords"]
     assert not CYRILLIC.search(json.dumps(plugin, ensure_ascii=False))
     assert not CYRILLIC.search(json.dumps(market, ensure_ascii=False))
     # docs (host-marketplace): the version lives in plugin.json only; a second copy would win silently

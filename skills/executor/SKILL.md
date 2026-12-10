@@ -30,6 +30,10 @@ orchestrator, or was launched as a background agent whose prompt starts with a `
   delete it afterwards with a separate `rm` on the exact path. A file the agent created is recorded by the hook in
   `agent-created.jsonl` of the state folder, and its plain `rm` needs no question; a file outside the working copy that the
   owner wants deleted is named in the registry `own-test-files.txt` of the state folder (the owner edits it by hand).
+- Every test artifact (a copy, a probe upload, a test folder) is recorded at once: `bash "${CLAUDE_PLUGIN_ROOT}/scripts/artifacts.sh" add <path> --task N --agent <name>`.
+  At the end of the task, after the merge, run `artifacts.sh clean --task N`: it removes only the unreferenced ones and
+  keeps the rest. Do not ask the owner about your own test artifacts; put the line `removed: ...` (and `kept: ...` with the
+  reason) in the report.
 - Destructive git commands (`reset --hard`, `rebase`, `push --force`) are not executed; ask the orchestrator.
 - Project rules (CLAUDE.md and the project's rules files) apply; do not bypass hooks (`--no-verify` is forbidden).
 

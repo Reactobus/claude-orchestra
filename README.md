@@ -108,6 +108,14 @@ a new file created at most 10 minutes earlier, or the answer of one plain curl u
 file that is not listed stays read-only. Entries are dropped by the hook when the file is gone. The model cannot add lines (shell
 writes are denied, an added line by Edit or Write asks the owner; removing lines is allowed).
 
+The agent's own test artifacts (copies, probe uploads, test folders) are recorded with `scripts/artifacts.sh add <path> --task N --agent NAME`
+into `<paths.state_dir>/artifacts.jsonl`. Only paths inside `artifacts.roots` are accepted; a model file, a mask, a variable,
+`..` or a forbidden root is refused. After the merge, `scripts/artifacts.sh clean --task N` removes the task's artifacts that
+the project's `artifacts.reference_check` (an argv list; exit 0 - no reference; placeholders `{path}`, `{path_alt}` and
+`{name}`, the last part of the path) finds unreferenced. Without that check nothing is removed. The guard lets a recursive `rm` pass only for registered and
+unreferenced paths. The Stop hook `artifact_question.py` blocks a reply that asks the owner to delete such an artifact or a
+folder in `artifacts.test_roots` (switch `hooks.artifact_question`).
+
 Names of a particular project are settings, not plugin code; all defaults are empty:
 
 - `presence.mass_programs`, `presence.mass_commands`: programs and command patterns whose run without a narrowing
@@ -386,6 +394,7 @@ Off by default (enable with `"hooks": {"<switch>": true}`):
 | context_guard.py | PreToolUse SendMessage; UserPromptSubmit (`prompt`, arms the owner's `same agent:` waiver) | denies messages to an agent whose context grew past the limit; the waiver must come from the owner's prompt |
 | part_done_nudge.py | PostToolUse Bash | after a push by a large-context subagent: write the resume note and finish |
 | agent_registry.py | PostToolUse Write, Bash, PowerShell | records the model files the agent created (`agent-created.jsonl`) and drops the entries of deleted files |
+| artifact_question.py | Stop | blocks a reply that asks to delete the agent's own recorded test artifacts or a test root (`artifacts.test_roots`) |
 
 Writes to tracked files from the shell (`>`, `tee`, `sed -i`, `python -c "open(..., 'w')"`, `Set-Content`) are denied
 when `guard.shell_repo_writes` is true (it is off by default); use Edit/Write instead. An interpreter (python, node,

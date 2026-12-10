@@ -60,6 +60,10 @@ DEFAULTS: dict[str, Any] = {
     "hooks.delete_allow_file": ".claude/hooks/delete-allow.txt",
     "hooks.own_test_registry": "",           # registry of own test files; empty - <paths.state_dir>/own-test-files.txt
     "hooks.own_test_forbidden": [],          # roots the registry does not accept (user models); the project sets its own paths in orchestra.json (plugin default - empty)
+    "artifacts.roots": [],                   # folders where the agent may record its test artifacts (artifacts.py); absolute or from the project; empty - nothing is recorded
+    "artifacts.reference_check": [],         # argv that finds references to an artifact: exit 0 - none; {path} (forward slashes), {path_alt} (JSON-escaped backslashes), {name} (last part of the path, the job id); empty - nothing is removed
+    "artifacts.test_roots": [],              # folders of the agent tests: a question about deleting them is blocked (artifact_question.py)
+    "hooks.artifact_question": True,         # Stop: a reply asking to delete own test artifacts is blocked (artifact_question.py)
     "queue.slots.cpu_max_pct": 80,
     "queue.slots.mem_max_pct": 70,
     "queue.watchdog_task": "",               # Task Scheduler job name of the watchdog; empty - do not install the job
