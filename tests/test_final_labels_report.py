@@ -115,7 +115,12 @@ def test_template_is_english_and_valid():
 def test_plugin_metadata_is_english_and_versioned():
     plugin = json.load(open(os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8"))
     market = json.load(open(os.path.join(ROOT, ".claude-plugin", "marketplace.json"), encoding="utf-8"))
-    assert plugin["version"] == "0.10.43" and plugin["keywords"]
+    # the version must match the newest CHANGELOG heading, so a release does not turn this test red
+    changelog = open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()
+    newest = re.search(r"^## (\d+\.\d+\.\d+)", changelog, re.MULTILINE)
+    assert newest is not None
+    assert re.fullmatch(r"\d+\.\d+\.\d+", plugin["version"])
+    assert plugin["version"] == newest.group(1) and plugin["keywords"]
     assert not CYRILLIC.search(json.dumps(plugin, ensure_ascii=False))
     assert not CYRILLIC.search(json.dumps(market, ensure_ascii=False))
     # docs (host-marketplace): the version lives in plugin.json only; a second copy would win silently

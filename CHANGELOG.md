@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.45
+
+- Fix: the pytest run on GitHub Actions was red since 0.10.44. The plugin metadata test pinned a hand-written version
+  (`0.10.43`); it now compares plugin.json with the newest CHANGELOG heading, so a release no longer turns it red.
+  No hook behaviour changed.
+
 ## 0.10.44
 
 - Clean-up without a new yes when the work is saved: `git stash drop stash@{N}` needs no owner's yes when an archive
