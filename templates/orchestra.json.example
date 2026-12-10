@@ -8,6 +8,7 @@
   "guard": {
     "owner_approved_bypass": true,
     "owner_approval_minutes": 30,
+    "archive_dir": "output/archive",
     "owner_questions_file": "morning.md",
     "allow_remote_branch_delete": false,
     "shell_repo_writes": false,

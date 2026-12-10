@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.44
+
+- Clean-up without a new yes when the work is saved: `git stash drop stash@{N}` needs no owner's yes when an archive
+  file holds the same bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>`
+  needs none when an archive file holds the same bytes as `git diff HEAD --binary` of that folder (a clean folder needs
+  no archive; a folder with untracked files is never saved by this rule). Module `hooks/impl/archive_evidence.py`,
+  key `guard.archive_dir` (default `output/archive`, relative to the project). The sha256 of the whole file must match.
+- Guard: `git worktree remove --force` is a destructive finding now. Without a matching archive file the owner's yes
+  naming the folder is still needed. A branch fully merged into origin/main is still deleted without a yes; a branch
+  that differs in any file of its change is not merged.
+- Tests: `tests/test_self_cleanup.py` (stash drop and worktree remove allowed with the same bytes, refused without
+  the archive, on a hash mismatch and with untracked files; a plain `worktree remove` is not a finding).
+- README: the fallback `/plugin install` in "Install with an AI agent" names the project scope, and the newest bundled
+  Claude Code copy is chosen by version number, not by name.
 ## 0.10.43
 
 - Public push guard: the default `public_push.repos` is the plugin's own public repository (`reactobus/claude-orchestra`).

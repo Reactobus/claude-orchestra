@@ -35,6 +35,7 @@ import guard_decision  # noqa: E402  (ask / deny output for decisions left to th
 import owner_approval  # noqa: E402  (the owner's recent yes in chat: evidence for the marker, 0.10.23)
 import agent_registry  # noqa: E402  (files the agent created: a plain rm of them needs no question, 0.10.31)
 import artifacts  # noqa: E402  (the agent's test artifacts: a recursive rm of unreferenced ones needs no question, 0.10.42)
+import archive_evidence  # noqa: E402  (work saved as a patch in the archive: stash drop and worktree remove need no yes, 0.10.43)
 
 MAX_COMMAND_CHARS = 65536  # a longer command is refused without parsing (the parser is linear; this bounds the work)
 # The model does not write the protected settings from shell either (Edit/Write: class_start_guard.py)
@@ -143,6 +144,8 @@ def git_findings(args: list, allow_remote_delete: bool = False) -> list[str]:
             found.append("git branch -D")
     elif sub == "stash" and sargs and sargs[0][0] in ("drop", "clear"):
         found.append("git stash drop/clear")
+    elif sub == "worktree" and sargs and sargs[0][0] == "remove" and force:
+        found.append("git worktree remove --force")
     elif sub in ("filter-branch", "filter-repo"):
         found.append("git history rewrite")
     return found
@@ -227,14 +230,15 @@ def _git_folder(args, base):
     return cur
 
 
-def git_lift(pipes, cwd: str, raw_cmd: str = "") -> list[str] | None:
+def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None) -> list[str] | None:
     """The objects the owner's yes must name for the git operations of this command. Each git stage runs in its own
     folder (the folder of the session, moved by `cd`/`pushd`/`Set-Location` before it in this command, and by `-C`).
     The names are the object and that folder: [branch, folder], [stash@{N}, folder], [folder]. [] - only branches
     merged into origin/main are deleted (no yes needed). None - never lifted: reset --hard, rebase, force push,
     clean -f, stash clear, filter-branch, an alias, `restore :/` or a pathspec other than `.`, `checkout --force`,
     a stash drop without an exact stash@{N}, a folder that cannot be told (variable, substitution, subshell), or any
-    git operation this function does not know."""
+    git operation this function does not know. A stash drop and a `worktree remove --force` need no yes when the
+    work is saved in the archive as the same patch (archive_evidence.py, cfg needed); without it they name the object."""
     names: list[str] = []
     folder: str | None = cwd
     in_subshell = "(" in raw_cmd or ")" in raw_cmd  # `(cd x) && git ...`: the cd is not kept after the subshell
@@ -272,11 +276,21 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "") -> list[str] | None:
             elif kind == "git stash drop/clear":
                 if sub != "stash" or len(words) != 2 or words[0] != "drop" or not STASH_REF.match(words[1]):
                     return None
-                names += [words[1], here]
+                if cfg is None or not archive_evidence.stash_archived(cfg, here, words[1]):
+                    names += [words[1], here]
             elif kind == GIT_REVERT:
                 if sub not in ("checkout", "restore") or not all(w in RESTORE_ALL or w.startswith("-") for w in words):
                     return None
                 names.append(here)
+            elif kind == "git worktree remove --force":
+                targets = [w for w in words[1:] if not w.startswith("-")]
+                if len(targets) != 1 or targets[0][:1] in ("$", "`", "%", "~"):
+                    return None
+                target = _resolve_folder(here, targets[0])
+                if target is None:
+                    return None
+                if cfg is None or not archive_evidence.worktree_archived(cfg, target):
+                    names.append(target)
             else:
                 return None
     return names
@@ -758,15 +772,17 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         git_found = [f for f in found if f.startswith(("git", GIT_REVERT))]
         if git_found:
             # Three kinds are lifted by the owner's yes naming the exact object (git_lift); the rest never is.
-            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd(), cmd)
+            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd(), cmd, cfg)
             if needs is None or (needs and not owner_approval.named_approved(payload, cfg, needs)):
                 return block("destructive git commands (reset --hard / rebase / force push / clean -f / stash clear) "
                              "require explicit approval: " + "; ".join(git_found) + ". Show the command and ask first. "
-                             "Branch deletion, stash drop and restoring the working folder are lifted by the owner's "
-                             "yes in chat that names this exact branch, stash@{N} or folder (the owner's prompt or the answer "
-                             "of a question dialog), one yes per command. Clean-up of a branch merged into origin/main "
-                             "needs no yes (a squash merge is recognised by the file contents; the check uses the local "
-                             "origin/main, so run `git fetch` first if the merge is recent).")
+                             "Branch deletion, stash drop, worktree remove --force and restoring the working folder are "
+                             "lifted by the owner's yes in chat that names this exact branch, stash@{N} or folder (the owner's "
+                             "prompt or the answer of a question dialog), one yes per command. No yes is needed when the work "
+                             "is saved in the archive (guard.archive_dir) as the same patch: the stash or the uncommitted "
+                             "changes of the folder. Clean-up of a branch merged into origin/main needs no yes (a squash "
+                             "merge is recognised by the file contents; the check uses the local origin/main, so run "
+                             "`git fetch` first if the merge is recent).")
             lifted = lifted or bool(needs)
         else:
             return block("irreversible or prod-affecting action: " + "; ".join(found) + ". Only the user runs such an "

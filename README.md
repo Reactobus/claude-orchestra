@@ -452,6 +452,13 @@ prompt or in that question. One yes lifts one command: the reply is then spent (
 questions file is no evidence. Parent folders, `.`, `..`, `~`, masks, variables and roots are never approved. Without
 the evidence the marker does nothing (`guard.owner_approved_bypass` is the switch, false by default). Hard denials
 (git rewrite, prod, secret folders) are never lifted. `owner_approval.py` holds the check.
+
+Work saved in the project archive needs no yes (`archive_evidence.py`, folder `guard.archive_dir`, default
+`output/archive`, relative to the project). `git stash drop stash@{N}` is allowed when an archive file holds the same
+bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>` is allowed when an
+archive file holds the same bytes as `git diff HEAD --binary` of that folder (a clean folder needs no archive; a folder
+with untracked files is never saved by this rule). Without a matching archive file the owner's yes naming the object
+is still needed. The archive is compared by sha256 of the whole file: one changed byte is a different patch.
 Three git operations are lifted by a yes that names the exact object, no marker needed: `git branch -D <branch>`,
 `git stash drop stash@{N}` (an exact ref; a bare `stash drop` is refused), and `git checkout .` / `git restore .`.
 Each git stage runs in its own folder: the session folder, moved by `cd`, `pushd`, `Set-Location` before it in the same
