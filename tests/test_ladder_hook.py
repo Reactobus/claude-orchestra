@@ -186,6 +186,35 @@ def test_pre_exempt_type_is_skipped(env, monkeypatch, capsys):
     assert "LADDER" in _deny_reason(capsys)
 
 
+def test_pre_exempt_type_without_task_number_is_skipped(env, monkeypatch, capsys):
+    """An exempt helper whose prompt names no task is launched without a LADDER line (0.10.47 keeps this)."""
+    monkeypatch.setattr(ladder, "EXEMPT_TYPES", {"Explore"})
+    ladder.hook_pre(_agent_payload("look at the folder layout", subagent_type="Explore"))
+    assert capsys.readouterr().out == ""
+
+
+def test_pre_exempt_type_naming_a_task_without_ladder_is_denied(env, monkeypatch, capsys):
+    """The exemption does not hold when the prompt names a task: the refusal asks for a LADDER line."""
+    monkeypatch.setattr(ladder, "EXEMPT_TYPES", {"Explore"})
+    ladder.hook_pre(_agent_payload("Task 608: audit the hook", subagent_type="Explore"))
+    reason = _deny_reason(capsys)
+    assert "LADDER: task=<N>" in reason
+    assert "exempt" in reason
+
+
+def test_pre_exempt_type_naming_a_task_with_right_ladder_passes(env, monkeypatch, capsys):
+    monkeypatch.setattr(ladder, "EXEMPT_TYPES", {"Explore"})
+    prompt = "LADDER: task=608 class=hooks step=1\nTask 608: audit the hook"
+    ladder.hook_pre(_agent_payload(prompt, subagent_type="Explore"))
+    assert capsys.readouterr().out == ""
+
+
+def test_pre_fork_naming_a_task_stays_unchecked(env, monkeypatch, capsys):
+    monkeypatch.setattr(ladder, "EXEMPT_TYPES", set())
+    ladder.hook_pre(_agent_payload("Task 608: fork work", subagent_type="fork"))
+    assert capsys.readouterr().out == ""
+
+
 def _claude_code_payload(prompt, **ti_extra):
     """The input as Claude Code sends it: no run_in_background key; a top-level effort is the session's."""
     ti = {"description": "test", "prompt": prompt, "subagent_type": "executor-lite", "model": "opus", "effort": "high"}

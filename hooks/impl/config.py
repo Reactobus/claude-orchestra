@@ -41,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
     "ladder.min_level": {},                  # {"class": minimum step}, e.g. {"support-quality": 13}
     "ladder.class_start": {},                # {"class": starting step}; a higher step needs prev=<escalated attempt> or LADDER-OVERRIDE
     "ladder.exempt_agent_types": ["Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch"],  # built-in helpers the ladder hook does not check; a project list replaces it
+    "ladder.task_ref_regex": r"(?i)\b(task|задача|задачи)\s*[:#]?\s*\d{2,}",  # a prompt that names a task number is checked even for an exempt type (0.10.47)
     "ladder.enforce": False,                 # refuse background executors without a valid LADDER line (hook-pre); False - only the accounting
     "ladder.context_warn_tokens": 300000,    # agent context peak above which report writes "context bloated"
     "ladder.ask_on_user_order": True,        # the owner named the model in their last message and the ladder refuses it: ask (not a silent deny)

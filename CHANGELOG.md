@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.47
+
+- Fix: the exemption of a type in `ladder.exempt_agent_types` no longer skips a launch whose prompt names a task. A
+  prompt that matches the new setting `ladder.task_ref_regex` (default: `task`, `задача` or `задачи`, optional `:` or
+  `#`, then a number of 2+ digits) or that has a `LADDER:` line is checked like any other background agent: it needs
+  the `LADDER: task=<N> class=<id> step=<N>` line and the step the ladder allows. The refusal says so. A helper with no
+  task number in its prompt stays exempt, `fork` stays always exempt, foreground launches are not checked.
+  Module `hooks/impl/ladder.py` (`names_task`, `_is_checked`); tests `tests/test_ladder_hook.py`.
+
 ## 0.10.46
 
 - Ladder: an explicit order of the owner lifts the refusal of the model, effort, step and class-start checks, with no

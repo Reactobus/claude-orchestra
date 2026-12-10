@@ -21,7 +21,8 @@ Commands (`.claude/hooks/py.sh ladder.py <command>`):
           is attributed to the agent task if the turn started with a <task-notification>, otherwise "user/other".
           Writes `orch.jsonl` in the live data and prints a table; `report` adds a line about the orchestrator.
 Hook modes (JSON on stdin, Claude Code):
-  hook-pre   PreToolUse[Agent]  - a background agent (no run_in_background or true; not fork, not in ladder.exempt_agent_types) without a LADDER line,
+  hook-pre   PreToolUse[Agent]  - a background agent (no run_in_background or true; not fork; not in ladder.exempt_agent_types
+                                  unless the prompt names a task, ladder.task_ref_regex) without a LADDER line,
                                   with a mismatched step, or above its class start without prev (escalated) or
                                   LADDER-OVERRIDE - deny.
   hook-post  PostToolUse[Agent] - record a running attempt (agentId from the response), prev=<id> - into prev_attempt.
@@ -66,6 +67,8 @@ VIOLATION_KINDS = ("script-edit", "hook-bypass", "stale-main", "main-copy", "fal
 MIN_LEVEL = dict(_CFG.get("ladder.min_level"))  # class -> minimum step (parameter ladder.min_level)
 CLASS_START = {k: int(v) for k, v in dict(_CFG.get("ladder.class_start")).items()}  # class -> starting step
 EXEMPT_TYPES = set(_CFG.get("ladder.exempt_agent_types"))  # agent types the hook does not check (fork is always exempt)
+# An exempt type is checked again when its prompt names a task number (ladder.task_ref_regex) or has a `LADDER:` line.
+TASK_REF_RE = re.compile(str(_CFG.get("ladder.task_ref_regex") or r"(?!)"))
 STOP_AGE_SEC = 30 * 60
 LADDER_RE = re.compile(r"LADDER:\s*task=(\S+)\s+class=(\S+)\s+step=(\d+)")
 PREV_RE = re.compile(r"\bprev=([A-Za-z0-9_-]+)")
@@ -819,6 +822,12 @@ HINT = ("This project enforces the model ladder (ladder.enforce in .claude/orche
         "To turn the check off, set ladder.enforce to false. The step table: docs/model-ladder.md of the orchestra-kit plugin.")
 
 
+EXEMPT_TASK_HINT = ("The agent type is exempt from the ladder, but the prompt names a task number, so the launch is checked "
+                    "like any other background agent. Add the line `LADDER: task=<N> class=<id> step=<1-15>` to the prompt, "
+                    "with the step the ladder allows for that class, and launch with the model and effort of that step. "
+                    "An exempt type with no task number in the prompt is not checked.")
+
+
 def owner_override_reason(data):
     """Reason of the LADDER-OVERRIDE line in the OWNER's last message: None - no line. The line in the model's own
     Agent prompt does not count (the model can write it for itself); quotes and pasted text do not count either."""
@@ -841,14 +850,25 @@ def _prev_record(prompt):
     return rows[i] if rows is not None else None
 
 
+def names_task(prompt):
+    """True if the prompt names a task: a `LADDER:` line or a task number matched by ladder.task_ref_regex."""
+    text = prompt or ""
+    return "LADDER:" in text or TASK_REF_RE.search(text) is not None
+
+
 def _is_checked(ti):
     """The launch is checked unless it is foreground (`run_in_background` is exactly False), a fork, or an exempt type.
-    A missing `run_in_background` counts as background: Claude Code does not send the key in PreToolUse[Agent]
-    (0.10.0 let every launch through when the key was absent, found by reading the hook's own input record)."""
+    An exempt type is checked when its prompt names a task (names_task): the exemption is for helpers, not for work
+    on a task (0.10.47). A missing `run_in_background` counts as background: Claude Code does not send the key in
+    PreToolUse[Agent] (0.10.0 let every launch through when the key was absent, found by reading the hook's own input record)."""
     if ti.get("run_in_background") is False:
         return False
     kind = ti.get("subagent_type") or "general-purpose"
-    return not (kind == "fork" or kind in EXEMPT_TYPES)  # fork: kept unchecked for compatibility
+    if kind == "fork":  # kept unchecked for compatibility
+        return False
+    if kind in EXEMPT_TYPES:
+        return names_task(ti.get("prompt"))
+    return True
 
 
 def _family(model):
@@ -1024,6 +1044,8 @@ def hook_pre(data):
         return
     m = LADDER_RE.search(ti.get("prompt") or "")
     if not m:
+        if (ti.get("subagent_type") or "general-purpose") in EXEMPT_TYPES:
+            return _deny(EXEMPT_TASK_HINT)  # an exempt type that names a task is checked like any other launch
         return _deny(HINT)
     task, cls, step = m.group(1), m.group(2), int(m.group(3))
     classes = load_classes()

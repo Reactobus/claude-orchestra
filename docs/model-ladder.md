@@ -51,7 +51,10 @@ unless its `run_in_background` is exactly `false`; a missing key counts as backg
 in the PreToolUse input in every session). The type `fork` is never checked (kept for compatibility).
 
 `ladder.exempt_agent_types` lists the types the hook skips (they are launched without a LADDER line). The plugin default
-is the built-in helpers: `["Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch"]`. A project list in
+is the built-in helpers: `["Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch"]`.
+Since 0.10.47 the exemption holds only while the prompt names no task: a prompt with a task number (`ladder.task_ref_regex`,
+default `task`, `задача` or `задачи` followed by a number of 2+ digits) or with a `LADDER:` line is checked, so it needs the
+LADDER line and the allowed step. `fork` is always exempt; a foreground launch is never checked. A project list in
 `.claude/orchestra.json` replaces the default, it does not extend it, so a project that exempts its own helper types
 repeats the built-in ones it wants to keep (see `templates/orchestra.json.example`).
 
