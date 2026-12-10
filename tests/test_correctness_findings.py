@@ -96,7 +96,8 @@ for rnd in range(int(sys.argv[2])):
     def close(i):
         args = parser.parse_args(["close", f"r{rnd}a{i}", "--outcome", "accepted",
                                   "--economy", "one short sentence about the economy of the attempt",
-                                  "--rounds", "1", "--tests", "1/0"])
+                                  "--rounds", "1", "--tests", "1/0",
+                                  "--check", "race check => journal row written"])
         ladder.cmd_close(args)
     def append(i):
         ladder.append_record(path, {"attempt": f"r{rnd}n{i}", "outcome": "running", "class": "x", "step": 1})

@@ -178,6 +178,8 @@ def test_shell_write_to_approval_state_is_guarded(tmp_path):
 def _git_bash_form(path: Path) -> str:
     """The same folder as Git Bash writes it: C:\\Users\\x -> /c/Users/x."""
     drive, rest = os.path.splitdrive(str(path))
+    if not drive:  # POSIX host: the path is already the Git Bash form (no drive to turn into /c/)
+        return str(path).replace("\\", "/")
     return "/" + drive.rstrip(":").lower() + rest.replace("\\", "/")
 
 
