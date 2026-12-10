@@ -65,6 +65,14 @@ def stash_archived(cfg, repo: str, ref: str) -> bool:
     return _saved(_git_bytes(repo, "stash", "show", "-p", "--include-untracked", ref), cfg)
 
 
+def branch_archived(cfg, repo: str, branch: str) -> bool:
+    """True when the archive holds the whole change of the branch (`git diff origin/main...<branch> --binary`) as the
+    same bytes. Used for `git branch -D` of a branch that is not merged into origin/main (0.10.44)."""
+    if not branch or branch.startswith("-"):
+        return False
+    return _saved(_git_bytes(repo, "diff", f"origin/main...{branch}", "--binary", "--no-color"), cfg)
+
+
 def worktree_archived(cfg, folder: str) -> bool:
     """True when the folder has no uncommitted work left out of the archive: a clean folder is saved by definition,
     a folder with changes is saved when the archive holds its `git diff HEAD --binary` as the same bytes. Untracked

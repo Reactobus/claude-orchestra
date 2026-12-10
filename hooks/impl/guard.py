@@ -271,8 +271,11 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None) -> list[str] | None:
                 if not branches:
                     return None
                 for b in branches:
-                    if not _merged_into_origin(b, here):
-                        names += [b, here]
+                    if _merged_into_origin(b, here):
+                        continue
+                    if cfg is not None and archive_evidence.branch_archived(cfg, here, b):
+                        continue  # the whole change is saved in the archive as the same patch
+                    names += [b, here]
             elif kind == "git stash drop/clear":
                 if sub != "stash" or len(words) != 2 or words[0] != "drop" or not STASH_REF.match(words[1]):
                     return None

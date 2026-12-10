@@ -4,8 +4,9 @@
 `git stash drop stash@{N}` and `git worktree remove --force <folder>` need no owner's yes when the archive folder
 (`guard.archive_dir`, default output/archive) holds a file with the same bytes as the patch git makes for that work.
 Without the archive file, or with one byte different, the owner's yes naming the object is still needed. A branch
-that is not merged into origin/main is never deleted without the yes. Tests: allowed with the archive, refused
-without it, refused on a hash mismatch, refused for a branch that is not merged.
+that is not merged into origin/main is deleted without the yes only when the archive holds its whole change
+(`git diff origin/main...<branch> --binary`) as the same bytes. Tests: allowed with the archive, refused without it,
+refused on a hash mismatch, refused for an unmerged branch with no archive.
 """
 import json
 import subprocess
@@ -144,4 +145,30 @@ def test_unmerged_branch_delete_needs_yes(tmp_path):
     _git(repo, "checkout", "-q", "main")
     _git(repo, "update-ref", "refs/remotes/origin/main", "main")  # a local stand-in for origin/main
     cfg = _cfg(proj)
+    assert _lift("git branch -D feat/x", repo, cfg) == ["feat/x", str(repo)]
+
+
+def _unmerged_branch(tmp_path):
+    proj = tmp_path / "proj"
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feat/x")
+    (repo / "b.txt").write_text("only here\n", encoding="utf-8")
+    _git(repo, "add", "b.txt")
+    _git(repo, "commit", "-q", "-m", "x")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    return proj, repo
+
+
+def test_branch_delete_allowed_when_archive_has_same_change(tmp_path):
+    proj, repo = _unmerged_branch(tmp_path)
+    cfg = _cfg(proj)
+    _archive(proj, "feat-x.patch", _bytes(repo, "diff", "origin/main...feat/x", "--binary", "--no-color"))
+    assert _lift("git branch -D feat/x", repo, cfg) == []
+
+
+def test_branch_delete_needs_yes_when_archive_differs(tmp_path):
+    proj, repo = _unmerged_branch(tmp_path)
+    cfg = _cfg(proj)
+    _archive(proj, "feat-x.patch", b"a different change\n")
     assert _lift("git branch -D feat/x", repo, cfg) == ["feat/x", str(repo)]

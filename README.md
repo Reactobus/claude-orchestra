@@ -457,8 +457,10 @@ Work saved in the project archive needs no yes (`archive_evidence.py`, folder `g
 `output/archive`, relative to the project). `git stash drop stash@{N}` is allowed when an archive file holds the same
 bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>` is allowed when an
 archive file holds the same bytes as `git diff HEAD --binary` of that folder (a clean folder needs no archive; a folder
-with untracked files is never saved by this rule). Without a matching archive file the owner's yes naming the object
-is still needed. The archive is compared by sha256 of the whole file: one changed byte is a different patch.
+with untracked files is never saved by this rule). `git branch -D <branch>` of a branch not merged into origin/main is
+allowed when an archive file holds the same bytes as `git diff origin/main...<branch> --binary`. Without a matching
+archive file the owner's yes naming the object is still needed. `worktree remove --force` also deletes ignored files
+(output/, .venv), which the patch does not cover; a plain `git worktree remove` already deleted them. The archive is compared by sha256 of the whole file: one changed byte is a different patch.
 Three git operations are lifted by a yes that names the exact object, no marker needed: `git branch -D <branch>`,
 `git stash drop stash@{N}` (an exact ref; a bare `stash drop` is refused), and `git checkout .` / `git restore .`.
 Each git stage runs in its own folder: the session folder, moved by `cd`, `pushd`, `Set-Location` before it in the same

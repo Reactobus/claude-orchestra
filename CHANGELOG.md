@@ -10,6 +10,10 @@
 - Guard: `git worktree remove --force` is a destructive finding now. Without a matching archive file the owner's yes
   naming the folder is still needed. A branch fully merged into origin/main is still deleted without a yes; a branch
   that differs in any file of its change is not merged.
+- `git branch -D <branch>` of a branch that is not merged needs no yes when the archive holds the same bytes as
+  `git diff origin/main...<branch> --binary`; without that file the yes naming the branch is needed.
+- `worktree remove --force` deletes ignored files too (output/, .venv): the archive patch does not cover them. A plain
+  `git worktree remove` without the key already deleted them, so this rule does not weaken the protection.
 - Tests: `tests/test_self_cleanup.py` (stash drop and worktree remove allowed with the same bytes, refused without
   the archive, on a hash mismatch and with untracked files; a plain `worktree remove` is not a finding).
 - README: the fallback `/plugin install` in "Install with an AI agent" names the project scope, and the newest bundled
