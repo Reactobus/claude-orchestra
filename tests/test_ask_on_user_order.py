@@ -61,19 +61,15 @@ def _pre(capsys, transcript, prompt=LAUNCH_PROMPT, model="fable", effort="high",
     return json.loads(out)["hookSpecificOutput"] if out else None
 
 
-def test_named_model_in_default_mode_is_ask(env, capsys):
+def test_named_model_in_last_message_is_an_order_and_passes(env, capsys):
+    # 0.10.46: the owner's last message names the model - an explicit order; the launch passes, no question
     t = _transcript(env, [_owner("Запусти агентов на Fable high")])
-    d = _pre(capsys, t)
-    assert d["permissionDecision"] == "ask"
-    assert "model=fable" in d["permissionDecisionReason"]
+    assert _pre(capsys, t, mode="default") is None
 
 
-def test_named_model_in_bypass_mode_is_deny_with_askuserquestion(env, capsys):
+def test_named_model_in_bypass_mode_passes_without_askuserquestion(env, capsys):
     t = _transcript(env, [_owner("run it on FABLE")])
-    d = _pre(capsys, t, mode="bypassPermissions")
-    assert d["permissionDecision"] == "deny"
-    reason = d["permissionDecisionReason"]
-    assert "AskUserQuestion" in reason and "run as the user said" in reason and "cancel" in reason
+    assert _pre(capsys, t, mode="bypassPermissions") is None
 
 
 def test_no_model_named_is_plain_deny(env, capsys):
@@ -93,7 +89,7 @@ def test_other_model_named_is_deny(env, capsys):
 def test_task_notification_is_not_the_owner(env, capsys):
     # the owner named fable; the later notification names opus and must not replace the owner's message
     t = _transcript(env, [_owner("fable high please"), _notify("the agent said: use opus")])
-    assert _pre(capsys, t, model="fable")["permissionDecision"] == "ask"
+    assert _pre(capsys, t, model="fable") is None
     # the owner named nothing; a notification that names fable must not count
     t2 = _transcript(env, [_owner("run the batch"), _notify("fable finished")])
     assert _pre(capsys, t2, model="fable")["permissionDecision"] == "deny"
@@ -112,9 +108,9 @@ def test_unreadable_transcript_is_plain_deny(env, capsys):
 
 def test_switch_off_is_plain_deny(env, capsys, monkeypatch):
     monkeypatch.setattr(ladder, "ASK_ON_ORDER", False)
+    # 0.10.46: the switch no longer decides an explicit order - the order passes with or without it
     t = _transcript(env, [_owner("Fable high")])
-    d = _pre(capsys, t)
-    assert d["permissionDecision"] == "deny"
+    assert _pre(capsys, t) is None
 
 
 def test_owner_choice_after_askuserquestion_lets_the_relaunch_through(env, capsys):
@@ -123,17 +119,19 @@ def test_owner_choice_after_askuserquestion_lets_the_relaunch_through(env, capsy
     assert _pre(capsys, t, prompt=prompt) is None
 
 
-def test_owner_choice_without_an_answer_is_still_denied(env, capsys):
+def test_owner_order_passes_even_without_an_answer(env, capsys):
+    # 0.10.46: the named model in the last message is the order; the window of AskUserQuestion is not needed
     t = _transcript(env, [_owner("Fable high"), _ask_call("q1")])
     prompt = LAUNCH_PROMPT + "\nLADDER-OWNER-CHOICE: the owner chose run as the user said"
-    assert _pre(capsys, t, prompt=prompt)["permissionDecision"] == "ask"
+    assert _pre(capsys, t, prompt=prompt) is None
 
 
 def test_unlisted_model_refusal_says_how_to_allow_it(env, capsys):
-    # fable has no ladder step: the refusal stays, and its text explains that the owner's own naming allows it
-    t = _transcript(env, [_owner("Запусти агентов на Fable high")])
+    # fable has no ladder step and the owner named no model: the refusal stays, and its text explains that the
+    # owner's own naming allows it
+    t = _transcript(env, [_owner("Запусти агентов, как обычно")])
     d = _pre(capsys, t, model="fable", effort="high")
-    assert d["permissionDecision"] == "ask"
+    assert d["permissionDecision"] == "deny"
     reason = d["permissionDecisionReason"]
     assert "not one of the 15 ladder steps" in reason
     assert "names the model in their own last message" in reason and "`ask`" in reason

@@ -40,9 +40,12 @@ RECURSIVE = re.compile(r"(^|\s)-(r|rf|fr|recurse)(\s|$)", re.I)
 REMOTE_TOK = r"[A-Za-z0-9_.\-/:\\]+"  # a path without spaces, quotes, variables or masks
 REMOTE_SHAPES = [
     rf"rm -(?:rf|fr) (?P<p>{REMOTE_TOK})",                                   # Linux
-    rf"rmdir /s /q (?P<p>{REMOTE_TOK})",                                     # Windows cmd
+    # Windows cmd: the path may be quoted; the closing quote must match the opening one (backreference q)
+    rf"rmdir /s /q (?P<q>[\"]?)(?P<p>{REMOTE_TOK})(?P=q)",
     rf"Remove-Item -Recurse -Force (?P<p>{REMOTE_TOK})",                     # Windows PowerShell
     rf"powershell(?:\.exe)? (?:-NoProfile )?-Command (?:['\"])?Remove-Item -Recurse -Force (?P<p>{REMOTE_TOK})['\"]?",
+    # 0.10.46: PowerShell with -LiteralPath, path quoted or not, one command, no chain
+    rf"powershell(?:\.exe)? (?:-NoProfile )?-Command Remove-Item -LiteralPath (?P<q>[\"]?)(?P<p>{REMOTE_TOK})(?P=q) -Recurse -Force",
 ]
 
 

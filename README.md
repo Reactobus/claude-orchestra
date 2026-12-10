@@ -254,9 +254,9 @@ Key groups:
   guidance file for the evidence protocol.
 - `ladder.*`: task classes file, minimum step per class (`ladder.min_level`), starting step per class
   (`ladder.class_start`), agent types the ladder hook skips (`ladder.exempt_agent_types`), the `LADDER:` line format,
-  context warning threshold, `ladder.ask_on_user_order` (default `true`): when the owner's last message names the model
-  of a refused launch (fable, opus, sonnet, haiku), the refusal is an `ask` window (or, in `bypassPermissions` where a
-  hook's `ask` shows no window, a deny that makes the model call AskUserQuestion); `false` - always a plain deny.
+  context warning threshold, `ladder.ask_on_user_order` (default `true`, since 0.10.46 it no longer decides a launch:
+  an explicit order of the owner - a message that names the model and the task number, or the last message that names
+  the model - lets the launch through without a question; the attempt records the quote as `override`).
 - `ladder.accept_checks` (default `true`) and `ladder.check_empty_words`: the acceptance check of `ladder.py close`
   (see above) and the words refused as evidence.
 - `ledger.*`: request ledger (0.10.7): `ledger.enabled` (default `true`), the file of requests
@@ -311,9 +311,8 @@ Executors are launched with a first prompt line `LADDER: task=<N> class=<id> ste
 the minimum step configured for the class (`ladder.min_level`). Steps 1-15 are every model (Haiku, Sonnet, Opus)
 times every effort (low, medium, high, xhigh, max). Task classes are lines of the form ``- `<id>` - <definition>``
 in the file named by `ladder.classes_file` (default `docs/ladder/classes.md`); `ladder.py start` refuses an unknown
-class. When the owner names the model in their last message and the hook refuses that launch, the owner gets a
-permission window to choose (in `bypassPermissions`, a request for AskUserQuestion instead; switch
-`ladder.ask_on_user_order`). Full description: `docs/model-ladder.md`.
+class. An explicit order of the owner (see `ladder.ask_on_user_order`) lifts the model, effort, step and class-start
+refusals with no question; the class list and `ladder.min_level` still apply. Full description: `docs/model-ladder.md`.
 
 ```
 python "<plugin>/hooks/impl/ladder.py" report          # per-class text summary (example above)

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.46
+
+- Ladder: an explicit order of the owner lifts the refusal of the model, effort, step and class-start checks, with no
+  AskUserQuestion. The order is an owner message that names the launch model and the task number of the `LADDER:`
+  line, in any message of the transcript tail, or the owner's last message that names the model (as before). A
+  message the owner sent in the middle of a turn (a queued command, or the user line "The user sent a new message while
+  you were working") counts as the owner's. Quotes, pasted content and system reminders do not count. The class list
+  and `ladder.min_level` still apply. The attempt records `override: owner order: <quote, 120 characters>`.
+  Module `hooks/impl/ladder.py`; tests `tests/test_owner_order.py`.
+- Deletion on Windows VMs: a `remote: <user>@<host> C:/work/` line now also allows `ssh <user>@<host> 'rmdir /s /q "<path>"'`
+  (the path may be quoted, the closing quote must match) and `ssh ... 'powershell -NoProfile -Command Remove-Item
+  -LiteralPath "<path>" -Recurse -Force'`. The path must stay inside the prefix; `&`, `;`, `..` and chains are refused.
+  Module `hooks/impl/deletion.py`; tests `tests/test_deletion_remote.py`.
+
 ## 0.10.45
 
 - Fix: the pytest run on GitHub Actions was red since 0.10.44. The plugin metadata test pinned a hand-written version

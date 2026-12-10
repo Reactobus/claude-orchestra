@@ -103,9 +103,10 @@ def test_model_in_pasted_content_is_deny(env, capsys):
     assert _pre(capsys, t, MISMATCH_PROMPT)["permissionDecision"] == "deny"
 
 
-def test_model_outside_quotes_next_to_a_quote_line_is_ask(env, capsys):
+def test_model_outside_quotes_next_to_a_quote_line_is_an_order(env, capsys):
+    # 0.10.46: the owner's last message names the model outside quotes - an explicit order, the launch passes
     t = _transcript(env, [_owner("> Opus said the step is fine\n\nRun it on Fable high")])
-    assert _pre(capsys, t, MISMATCH_PROMPT)["permissionDecision"] == "ask"
+    assert _pre(capsys, t, MISMATCH_PROMPT) is None
 
 
 def test_model_only_in_a_quote_line_is_deny(env, capsys):

@@ -857,11 +857,44 @@ def _family(model):
     return next((f for f in MODEL_NAMES if f in m), None)
 
 
+MIDTURN_RE = re.compile(r"^\s*(?:<system-reminder>\s*)?The user sent a new message while you were working:?(.*)$", re.S)
+
+
+def _midturn_text(entry):
+    """Text of a message the owner sent while the agent was working: the transcript records it as a queued command
+    (type queue-operation, operation enqueue) or as a user line that starts with "The user sent a new message while
+    you were working". None for anything else: a tool result, a sidechain, a notification, a line without that start."""
+    if entry.get("isSidechain"):
+        return None
+    if entry.get("type") == "queue-operation":
+        content = entry.get("content")
+        text = content if entry.get("operation") == "enqueue" and isinstance(content, str) else None
+    elif entry.get("type") == "user":
+        content = (entry.get("message") or {}).get("content")
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list) and not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            text = " ".join(str(b.get("text", "")) for b in content if isinstance(b, dict) and b.get("type") == "text")
+        else:
+            text = None
+        m = MIDTURN_RE.match(text) if text else None
+        text = m.group(1) if m else None
+    else:
+        return None
+    if not text:
+        return None
+    text = SYSTEM_REMINDER_RE.sub(" ", text).strip()
+    if not text or text.startswith(("<task-notification", "<command-", "<local-command")):
+        return None
+    return text
+
+
 def _owner_text(entry):
     """Text the owner typed in a transcript entry; None for a tool result, a sidechain, a meta line, a
-    <task-notification> (not the owner) or a message with only a system reminder."""
+    <task-notification> (not the owner) or a message with only a system reminder. A message the owner sent in the
+    middle of a turn counts too (_midturn_text)."""
     if not _transcript.is_owner_prompt(entry):  # the shared rule: origin human, no summary, no system wrapper
-        return None
+        return _midturn_text(entry)
     content = (entry.get("message") or {}).get("content")
     if isinstance(content, str):
         text = content
@@ -920,6 +953,40 @@ def _explicit(data, model):
     return any(re.search(rf"(?<!\w){re.escape(w)}", low) for w in MODEL_NAMES[fam])
 
 
+def _owner_texts(path):
+    """Texts of all the owner's messages in the transcript tail, in order (see _owner_text). [] on a read error."""
+    try:
+        entries = list(_transcript.iter_entries(_transcript.read_tail_lines(path)))
+    except Exception:
+        return []
+    return [t for t in (_owner_text(e) for e in entries) if t is not None]
+
+
+def _names_family(text, fam):
+    low = _unquoted(text).lower()
+    return any(re.search(rf"(?<!\w){re.escape(w)}", low) for w in MODEL_NAMES[fam])
+
+
+def _order_quote(data, model, task):
+    """The owner's explicit order for this launch, as a quote of their message (120 characters at most), or None.
+    Two forms: the owner's LAST message names the launch model (as before); or ANY earlier owner message names the
+    model and the task number of the LADDER line (e.g. "task 596 on opus" a few messages before the launch)."""
+    fam = _family(model)
+    path = (data or {}).get("transcript_path")
+    if not fam or not path:
+        return None
+    texts = _owner_texts(path)
+    if not texts:
+        return None
+    if _names_family(texts[-1], fam):
+        return " ".join(texts[-1].split())[:120]
+    num = re.compile(rf"(?<!\d){re.escape(str(task))}(?!\d)")
+    for text in reversed(texts):
+        if num.search(_unquoted(text)) and _names_family(text, fam):
+            return " ".join(text.split())[:120]
+    return None
+
+
 def _owner_choice_ok(data, ti):
     """The owner chose `run as the user said` in AskUserQuestion: the prompt has `LADDER-OWNER-CHOICE: <20+ chars>`,
     the owner named this model, and an AskUserQuestion answer follows the owner's message."""
@@ -965,8 +1032,12 @@ def hook_pre(data):
     model, effort = ti.get("model"), ti.get("effort")
     # The owner picked `run as the user said` after AskUserQuestion. It lifts only the model, effort and
     # step checks (the pair, the step match, the class start). The class list and ladder.min_level stay in force.
+    # An explicit order of the owner (see _order_quote) lifts the same checks without any question: the launch
+    # runs, and hook_post writes the quote into the attempt as `override`.
     choice = _owner_choice_ok(data, ti)
-    if not choice:
+    order = None if choice else _order_quote(data, model, m.group(1))
+    lifted = choice or order is not None
+    if not lifted:
         if not 1 <= step <= 15:
             return _refuse(data, model, f"step={step} is outside 1-15.")
         if not model or not effort:
@@ -981,12 +1052,12 @@ def hook_pre(data):
             return _refuse(data, model, f"step={step} does not match model={model} effort={effort} (that is step {exp}). "
                            "Take the step from the model-ladder.md table or change the model/effort.")
     if cls in MIN_LEVEL and step < MIN_LEVEL[cls]:
-        if choice:
+        if lifted:
             return _deny(f"Class {cls} must be at step {MIN_LEVEL[cls]} or higher (project rule: ladder.min_level). "
-                         "The owner's choice does not lift this rule.")
+                         "The owner's choice or order does not lift this rule.")
         return _refuse(data, model, f"Class {cls} must be at step {MIN_LEVEL[cls]} or higher (project rule: ladder.min_level).")
-    if choice:
-        return  # the owner's choice lifts the class start too
+    if lifted:
+        return  # the owner's choice or explicit order lifts the class start too
     start = CLASS_START.get(cls)
     if start is not None and step > start:
         prompt = ti.get("prompt") or ""
@@ -1046,8 +1117,11 @@ def hook_post(data):
     prev = PREV_RE.search(prompt)
     rec = new_record(aid, m.group(1), m.group(2), int(m.group(3)), ti.get("model"), ti.get("effort"),
                      prev.group(1) if prev else None)
+    order = _order_quote(data, ti.get("model"), m.group(1))
     reason = owner_override_reason(data)
-    if reason is not None and len(reason) >= OVERRIDE_MIN:
+    if order is not None:
+        rec["override"] = f"owner order: {order}"
+    elif reason is not None and len(reason) >= OVERRIDE_MIN:
         rec["override"] = reason
     append_record(LIVE_DIR / "attempts.jsonl", rec)
 

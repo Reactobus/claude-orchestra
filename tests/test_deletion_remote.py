@@ -50,3 +50,38 @@ def test_linux_host_new_form_and_legacy_kept():
     assert not ok("ssh ci@10.0.0.5 'rm -rf /tmp'", lines)
     assert ok("ssh -p 2222 ci@10.0.0.10 'rm -rf /tmp/cl346 /tmp/cl346-target'", lines)
     assert not ok("ssh -p 2222 ci@10.0.0.10 'rm -rf /tmp/cl*'", lines)
+
+
+# 0.10.46: Windows VM lines with a trailing slash (`remote: bot@host C:/work/`); the ssh shell there is cmd, so the
+# deletion is rmdir or PowerShell; `rm` does not exist on that shell.
+VM_LINES = ["remote: worker@192.0.2.10 C:/work/", "remote: builder@192.0.2.20 C:/work/"]
+VM = "worker@192.0.2.10"
+
+
+def test_vm_rmdir_quoted_and_unquoted_inside_work_pass():
+    assert ok(f'ssh {VM} "rmdir /s /q C:/work/bench1"', VM_LINES)
+    assert ok(f'ssh {VM} \'rmdir /s /q "C:/work/bench1"\'', VM_LINES)
+    assert ok(f'ssh {VM} "rmdir /s /q C:\\work\\bench1"', VM_LINES)
+
+
+def test_vm_powershell_literalpath_inside_work_passes():
+    assert ok(f"ssh {VM} 'powershell -NoProfile -Command Remove-Item -LiteralPath \"C:/work/bench1\" -Recurse -Force'", VM_LINES)
+    assert ok(f"ssh {VM} 'powershell -NoProfile -Command Remove-Item -LiteralPath C:/work/bench1 -Recurse -Force'", VM_LINES)
+
+
+def test_vm_outside_work_is_refused():
+    assert not ok(f'ssh {VM} "rmdir /s /q C:/Users"', VM_LINES)
+    assert not ok(f"ssh {VM} 'powershell -NoProfile -Command Remove-Item -LiteralPath \"C:/Users/x\" -Recurse -Force'", VM_LINES)
+    assert not ok(f'ssh {VM} "rmdir /s /q C:/work"', VM_LINES)  # the prefix itself is not inside
+
+
+def test_vm_chain_ampersand_semicolon_dotdot_refused():
+    assert not ok(f'ssh {VM} "rmdir /s /q C:/work/bench1 & del x"', VM_LINES)
+    assert not ok(f'ssh {VM} "rmdir /s /q C:/work/bench1;del x"', VM_LINES)
+    assert not ok(f'ssh {VM} "rmdir /s /q C:/work/../Users"', VM_LINES)
+    assert not ok(f"ssh {VM} 'powershell -NoProfile -Command Remove-Item -LiteralPath \"C:/work/a\" -Recurse -Force; del x'", VM_LINES)
+    assert not ok(f"ssh {VM} 'powershell -NoProfile -Command Remove-Item -LiteralPath \"C:/work/../Users\" -Recurse -Force'", VM_LINES)
+
+
+def test_vm_unbalanced_quote_refused():
+    assert not ok(f'ssh {VM} \'rmdir /s /q "C:/work/bench1\'', VM_LINES)
