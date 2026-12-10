@@ -14,6 +14,8 @@
 #                               before running it compares the rust/ tree and rebuilds your module if it changed
 #   vm.sh build                 force a rebuild of your Rust module
 #   vm.sh status                CPU/RAM load of the machine, workspaces (branch, commit, idle), processes with idle CPU, slots and queue
+#                               and every job: JOB ws=<name> pid=N age_min=M log_idle_min=K (K -1 - no output\ folder)
+#   vm.sh jobs                  only the JOB lines, one SSH call (stallwake.py polls with it, 0.10.41)
 #   vm.sh clean <name>          remove the workspace: processes, worktree, .target, .rustlib, .meta, refs/vm/<name>
 # Shared limit: at most 2 heavy actions (build, run, a Rust build inside sync) from ALL workspaces together.
 #   Slots are an atomic mkdir <work>\ws\.slots\<1|2>, the owner is in owner.txt (ws, token, beat, started).
@@ -265,11 +267,32 @@ run_job_body() {
   fi
   "${SCP[@]}" "$f" "$HOST:$WORK_FWD/run/$id.cmd" || return 99
   local W="$WORK_WIN\\run\\" w="$TMP/vmwrap_$$.cmd"
-  { echo "@cmd /c ${W}${id}.cmd"; echo "@echo %errorlevel% > ${W}${id}.rc"; } | sed 's/$/\r/' > "$w"
+  # 582: the output streams to the caller line by line and is also kept in <ws>\output\job.log (vm.sh jobs reads its
+  # idle time). The tee script runs the job and passes each line on at once: the lockq watcher counts a silent job as
+  # hung (queue.stall_min), so there is no buffering. UTF-8 both ways (the job has chcp 65001).
+  local tee="$TMP/vmtee_$$.ps1"
+  cat > "$tee" <<'TEEPS'
+param([string]$Job, [string]$Log)
+# the pid of this script is the job's pid for vm.sh jobs (no CIM: the bot account is denied Win32_Process)
+[IO.File]::WriteAllText([IO.Path]::ChangeExtension($Job, 'pid'), [string]$PID)
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$enc = New-Object Text.UTF8Encoding $false
+$dir = Split-Path -Parent $Log
+if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+[IO.File]::WriteAllText($Log, '', $enc)
+& cmd.exe /c $Job 2>&1 | ForEach-Object {
+  $t = if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { [string]$_ }
+  $t
+  [IO.File]::AppendAllText($Log, $t + [Environment]::NewLine, $enc)
+}
+exit $LASTEXITCODE
+TEEPS
+  "${SCP[@]}" "$tee" "$HOST:$WORK_FWD/run/$id.tee.ps1"; rm -f "$tee"
+  { echo "@powershell -NoProfile -ExecutionPolicy Bypass -File \"${W}${id}.tee.ps1\" \"${W}${id}.cmd\" \"$WSD\\output\\job.log\""; echo "@echo %errorlevel% > ${W}${id}.rc"; } | sed 's/$/\r/' > "$w"
   "${SCP[@]}" "$w" "$HOST:$WORK_FWD/run/$id.w.cmd"; rm -f "$w"
   "${SSH[@]}" "start \"\" /b /wait $pr /affinity $aff cmd /c ${W}${id}.w.cmd"
   rc=$("${SSH[@]}" "type ${W}${id}.rc" 2>/dev/null | tr -d '\r\n ')
-  "${SSH[@]}" "del ${W}${id}.cmd ${W}${id}.w.cmd ${W}${id}.rc" >/dev/null 2>&1
+  "${SSH[@]}" "del ${W}${id}.cmd ${W}${id}.w.cmd ${W}${id}.tee.ps1 ${W}${id}.pid ${W}${id}.rc" >/dev/null 2>&1
   [[ "$rc" =~ ^[0-9]+$ ]] || rc=98
   return $((rc & 255))
 }
@@ -384,6 +407,29 @@ cmd_run() {
   run_job "$j"; local rc=$?; rm -f "$j"; exit $rc
 }
 
+# Job lines: a job is the cmd /c wrapper of run_job (<ws>__job_<pid>_<rand>.w.cmd). Its age is the process age; the log is
+# the newest file under <work>\ws\<ws>\output (the project keeps its logs there), -1 if there is none.
+JOBPS='$ErrorActionPreference = "SilentlyContinue"
+$ProgressPreference = "SilentlyContinue"
+$now = Get-Date
+foreach ($f in @(Get-ChildItem "@WORK@\run\*__job_*.pid" -ErrorAction SilentlyContinue)) {
+  $pid2 = [int](Get-Content $f.FullName -TotalCount 1)
+  $p = Get-Process -Id $pid2 -ErrorAction SilentlyContinue
+  if (-not $p -or $p.ProcessName -notlike "powershell*") { continue }
+  $ws = [regex]::Match($f.Name, "^(.+?)__job_").Groups[1].Value
+  $lg = Get-ChildItem "@WORK@\ws\$ws\output" -Recurse -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $logIdle = if ($lg) { [int](($now - $lg.LastWriteTime).TotalMinutes) } else { -1 }
+  "JOB ws=$ws pid=$($p.Id) age_min=$([int](($now - $p.StartTime).TotalMinutes)) log_idle_min=$logIdle"
+}
+"JOBS at $($now.ToString("s")) job_pid_files=$(@(Get-ChildItem "@WORK@\run\*__job_*.pid" -ErrorAction SilentlyContinue).Count)"'
+
+cmd_jobs() {  # one SSH call: the job lines only (no scp, no slot files)
+  local body enc
+  body="${JOBPS//@WORK@/"$WORK_WIN"}"
+  enc=$(printf '%s' "$body" | iconv -t UTF-16LE | base64 -w0)
+  vmx "powershell -NoProfile -NonInteractive -OutputFormat Text -EncodedCommand $enc" | iconv -f cp866 -t utf-8 2>/dev/null
+}
+
 cmd_status() {
   local f="$TMP/vm_status_$$.ps1"
   cat > "$f.raw" <<'PS'
@@ -439,7 +485,7 @@ foreach ($p in $ours) {
 if (-not $n) { "no our processes" }
 $new | ConvertTo-Json | Set-Content $sf
 PS
-body=$(cat "$f.raw"); printf '%s\n' "${body//@WORK@/"$WORK_WIN"}" > "$f"; rm -f "$f.raw"
+body=$(cat "$f.raw"); body="$body"$'\n'"$JOBPS"; printf '%s\n' "${body//@WORK@/"$WORK_WIN"}" > "$f"; rm -f "$f.raw"
   vmx "if not exist $WORK_WIN\run mkdir $WORK_WIN\run" >/dev/null 2>&1
   "${SCP[@]}" "$f" "$HOST:$WORK_FWD/run/status_$$.ps1"; rm -f "$f"
   vmx "powershell -NoProfile -ExecutionPolicy Bypass -File $WORK_WIN\run\status_$$.ps1 & del $WORK_WIN\run\status_$$.ps1" | iconv -f cp866 -t utf-8 2>/dev/null
@@ -496,6 +542,7 @@ case "${1:-}" in
   sync) shift; cmd_sync "$@" ;;
   run) shift; cmd_run "$@" ;;
   status) cmd_status ;;
+  jobs) cmd_jobs ;;
   build) cmd_build ;;
   clean) shift; cmd_clean "$@" ;;
   *) sed -n 2,20p "$0"; exit 2 ;;

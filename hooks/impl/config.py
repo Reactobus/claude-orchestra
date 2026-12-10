@@ -68,6 +68,13 @@ DEFAULTS: dict[str, Any] = {
     "stallwake.enabled": False,              # stall watch over the orchestrator's agents (scripts/stallwake.py): silent or not processed; off by default
     "stallwake.silent_minutes": 40,          # stallwake.py: agent journal unchanged for N minutes while running - "silent"
     "stallwake.alarm_minutes": 30,           # stallwake.py: at most one alarm (alerts.log + wake-up of the orchestrator) per N minutes
+    "stallwake.background_minutes": 120,    # stallwake.py: an agent with a background Bash/Monitor still open is "waiting background" (no alarm) up to N min
+    "stallwake.vm_script": "",              # stallwake.py: vm.sh to poll for jobs on the build machine (`vm.sh jobs`); empty - no VM check
+    "stallwake.vm_repo": "",                # stallwake.py: the project's main copy - CLAUDE_PROJECT_DIR for vm.sh (output/orchestrator/compute.json)
+    "stallwake.vm_machines": ["dev04", "tjs"],  # stallwake.py: one `vm.sh jobs` per machine, VM=<name>
+    "stallwake.vm_poll_minutes": 10,        # stallwake.py: at most one `vm.sh jobs` call (one SSH call, 20 s timeout) per N minutes
+    "stallwake.vm_job_minutes": 60,         # stallwake.py: a job on the machine older than N min and without a log write for vm_log_minutes - "hung on VM"
+    "stallwake.vm_log_minutes": 30,         # stallwake.py: the job log (<ws>\output) unchanged for N min (no log: the job age counts)
     "machines.build_host": "",               # SSH name from ~/.ssh/config; empty - no remote machine
     "machines.build_user_dir": "",
     "machines.remote.enabled": False,        # poll the remote build machine (orphans.py, vm.sh status); off - do not poll

@@ -146,8 +146,19 @@ reads the ladder journal and this project's agent journals and lists two kinds o
 If the list is not empty and the last alarm is at least `stallwake.alarm_minutes` (30) old, the watcher writes one
 line to `alerts.log` (`STALL ...`) and makes a short `claude -p` call with the tools ListAgents and SendMessage only,
 which sends the alarm text to the orchestrator session. No call while the account is on a usage limit (the line is
-still written). The check of processes on the build VM is not part of it: `vm.sh status` reports idle CPU, not the
-growth of a log, so it cannot tell a stalled job from a busy one.
+still written).
+
+Since 0.10.41 the same watch covers two more cases:
+
+- hung on VM: `vm.sh jobs` (one SSH call, polled at most every `stallwake.vm_poll_minutes`, 10; the call has a 20 s
+  timeout; the machine not answering is skipped without an alarm) lists each job of the build machine as
+  `JOB ws=<name> pid=N age_min=M log_idle_min=K`. A job older than `stallwake.vm_job_minutes` (60) whose log has not
+  changed for `stallwake.vm_log_minutes` (30) goes to the alarm as "hung on VM". The log is the newest file under
+  `<work>\ws\<name>\output`; a job with no such folder counts its age as the idle time. Off unless
+  `stallwake.vm_script` is set to the `vm.sh` path (`stallwake.vm_machines` - one poll per machine with `VM=<name>`, default dev04 and tjs; `stallwake.vm_repo` - the main copy, `CLAUDE_PROJECT_DIR` for the call, where `output/orchestrator/compute.json` lives).
+- waiting background: an agent whose journal has a background Bash (run_in_background) or a Monitor still open (no
+  `<task-notification>` for it and no TaskStop) is "waiting background", not silent and not unprocessed, up to
+  `stallwake.background_minutes` (120). It makes no alarm; the state file `stallwake.json` lists it under `background`.
 
 The "not processed" test is shared with the after-compaction block (`after_compact.finished_unprocessed`).
 

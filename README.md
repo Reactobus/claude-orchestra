@@ -161,7 +161,9 @@ queue holders killed by the watcher, worktrees with unmerged work, old unmerged 
 the reset. Off by default: set `"limitwake": {"enabled": true}` in `.claude/orchestra.json`. It reads and wakes only
 the sessions of the current project.
 `scripts/stallwake.py` (run by the watcher, 0.10.40) warns the orchestrator about agents that are silent for 40 minutes
-or that finished without a SendMessage or a closed ladder attempt. Off by default: `"stallwake": {"enabled": true}`.
+or that finished without a SendMessage or a closed ladder attempt; since 0.10.41 also jobs on the build machine that
+hang (`vm.sh jobs`), and agents that wait on their own background work get no alarm until 120 minutes.
+Off by default: `"stallwake": {"enabled": true}`.
 See `docs/run-queue.md`, "Stall wake-up".
 
 ## Requirements

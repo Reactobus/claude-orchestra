@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.41
+
+- Stall watch, build machine: `vm.sh jobs` (new subcommand, one SSH call; the same JOB lines are in `vm.sh status`)
+  prints each job of the machine with its age and the idle time of its log under `<work>\ws\<name>\output`.
+  `scripts/stallwake.py` polls it at most every `stallwake.vm_poll_minutes` (10) and alarms on a job older than
+  `stallwake.vm_job_minutes` (60) with a log idle for `stallwake.vm_log_minutes` (30), as "hung on VM". Off unless
+  `stallwake.vm_script` is set; no answer from the machine means no alarm.
+- Stall watch, background work: an agent with a background Bash (`run_in_background`) or a Monitor still open in its
+  journal (no completion notice, no TaskStop) is "waiting background": no alarm, listed in `stallwake.json`, until
+  `stallwake.background_minutes` (120). Before 0.10.41 such an agent was reported as not processed or silent.
+- New config keys: `stallwake.background_minutes`, `stallwake.vm_script`, `stallwake.vm_repo` and `stallwake.vm_machines`,
+  `stallwake.vm_poll_minutes`, `stallwake.vm_job_minutes`, `stallwake.vm_log_minutes`.
+
 ## 0.10.40
 
 - Stall watch: `scripts/stallwake.py`, run by the queue watcher once a minute after `limitwake.py`. Off by default
