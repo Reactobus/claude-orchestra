@@ -31,6 +31,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import deletion  # noqa: E402  (recursive_own_folder: a recorded folder is deleted by its exact path)
 
 REGISTRY_NAME = "agent-created.jsonl"
 RECENT_SECONDS = 600  # a file counts as created by the agent only when it is at most this old at the hook
@@ -50,6 +51,47 @@ def _model_ext(cfg) -> re.Pattern | None:
     if not exts:
         return None
     return re.compile(r"\.(?:" + "|".join(re.escape(e) for e in exts) + r")$", re.I)
+
+
+def _norm(path: str) -> str:
+    """Lower-case, forward slashes, no trailing slash: the form zones and registry lines are compared in."""
+    return str(path).strip().strip("\"'").replace("\\", "/").rstrip("/").lower()
+
+
+def zone_roots(cfg) -> list[str]:
+    """hooks.own_test_zones (project setting, 0.10.48): folders where the agent's new files count as its own."""
+    out = []
+    for z in cfg.get("hooks.own_test_zones") or []:
+        norm = _norm(str(z))
+        if norm and ".." not in norm.split("/") and "*" not in norm and "?" not in norm:
+            out.append(norm)
+    return out
+
+
+def _in_zone(cfg, path: str) -> bool:
+    """The path is strictly inside one of the zones (not the zone folder itself, no `..`, no masks)."""
+    norm = _norm(path)
+    if not norm or ".." in norm.split("/") or any(c in norm for c in "*?$%`<>|"):
+        return False
+    return any(norm.startswith(root + "/") for root in zone_roots(cfg))
+
+
+def own_ext_re(cfg) -> re.Pattern | None:
+    """hooks.own_test_extensions (0.10.48): extensions of files the agent may create in a zone."""
+    exts = [e.strip().lstrip(".") for e in (cfg.get("hooks.own_test_extensions") or []) if e and e.strip().lstrip(".")]
+    if not exts:
+        return None
+    return re.compile(r"\.(?:" + "|".join(re.escape(e) for e in exts) + r")$", re.I)
+
+
+def own_ext_list(cfg) -> list[str]:
+    return [e.strip().lstrip(".") for e in (cfg.get("hooks.own_test_extensions") or []) if e and e.strip().lstrip(".")]
+
+
+def own_zone_file(cfg, path: str) -> bool:
+    """A file in a zone with one of the own extensions: the agent may record it when it creates it."""
+    ext = own_ext_re(cfg)
+    return bool(ext and ext.search(path) and _in_zone(cfg, path))
 
 
 def read_entries(cfg) -> list[dict]:
@@ -106,10 +148,17 @@ def is_single_upload(cmd: str) -> bool:
     return bool(LOCAL_API.search(cmd)) and bool(UPLOAD_FLAG.search(cmd))
 
 
-def record(cfg, path: str, by: str) -> bool:
-    """Adds an existing, recently created model file the agent made. True when a line was added."""
+def record(cfg, path: str, by: str, need_recent: bool = True) -> bool:
+    """Adds an existing model file, or an own-extension file inside a zone, that the agent made. True when a line was
+    added. need_recent: the file was created at most RECENT_SECONDS ago (Write, server upload); Blender passes False
+    because the caller compares the files with the state before the call (blender_registry.py)."""
+    if not path or not os.path.isfile(path):
+        return False
     ext = _model_ext(cfg)
-    if ext is None or not path or not ext.search(path) or not os.path.isfile(path) or not is_recent(path):
+    is_model = bool(ext and ext.search(path))
+    if not is_model and not own_zone_file(cfg, path):
+        return False
+    if need_recent and not is_recent(path):
         return False
     entries = read_entries(cfg)
     if any(_same(e["path"], path) for e in entries):
@@ -117,6 +166,46 @@ def record(cfg, path: str, by: str) -> bool:
     entries.append({"path": path, "by": by, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     _write(cfg, entries)
     return True
+
+
+def record_folder(cfg, path: str, by: str) -> bool:
+    """Adds a folder the agent created (a `dir` entry). Only a folder strictly inside a zone. True when a line was added."""
+    if not path or not os.path.isdir(path) or not _in_zone(cfg, path):
+        return False
+    entries = read_entries(cfg)
+    if any(_same(e["path"], path) for e in entries):
+        return False
+    entries.append({"path": path, "by": by, "dir": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    _write(cfg, entries)
+    return True
+
+
+def folder_allowed(cfg, folder: str) -> bool:
+    """A recorded folder whose every file is a recorded file of the agent: a recursive delete of it needs no yes.
+    A file the owner put there later is not in the registry, so the folder is not allowed (fail closed)."""
+    entries = read_entries(cfg)
+    if not any(e.get("dir") and _same(e["path"], folder) for e in entries):
+        return False
+    files = {_norm(e["path"]) for e in entries if not e.get("dir")}
+    try:
+        for dirpath, _dirs, names in os.walk(folder):
+            for name in names:
+                if _norm(os.path.join(dirpath, name)) not in files:
+                    return False
+    except OSError:
+        return False
+    return True
+
+
+def own_folder_lines(cfg) -> list[str]:
+    """Folders of the registry whose contents are all the agent's files, as exact paths for deletion.recursive_allowed."""
+    return [str(e["path"]) for e in read_entries(cfg) if e.get("dir") and folder_allowed(cfg, str(e["path"]))]
+
+
+def recursive_own_folder(cmd: str, cfg) -> bool:
+    """A recursive delete (rm -rf, Remove-Item -Recurse) of exactly one folder the agent created, nothing else in it."""
+    lines = own_folder_lines(cfg)
+    return bool(lines) and deletion.recursive_allowed(cmd, lines)
 
 
 def prune(cfg) -> int:
@@ -166,6 +255,14 @@ def handle(data: dict, cfg) -> list[str]:
         path = str(tin.get("file_path") or "")
         if kind == "create" and record(cfg, path, "Write"):
             added.append(path)
+            # 0.10.48: the folders the Write created (inside a zone, created at most RECENT_SECONDS ago) are the agent's
+            parent = os.path.dirname(path)
+            top = None
+            while parent and _in_zone(cfg, parent) and _created_at(parent) is not None and is_recent(parent):
+                top = parent
+                parent = os.path.dirname(parent)
+            if top:
+                record_folder(cfg, top, "Write")
     elif tool in ("Bash", "PowerShell"):
         cmd = str(tin.get("command") or "")
         if is_single_upload(cmd):

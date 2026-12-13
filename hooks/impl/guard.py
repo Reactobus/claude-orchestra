@@ -181,18 +181,69 @@ def _squash_merged(branch: str, cwd: str) -> bool:
     return same.returncode == 0
 
 
+PATCH_LOG_LIMIT = "300"  # commits of origin/main (since the merge-base) that are read for a patch-id match
+
+
+def _patch_ids(data: bytes, cwd: str) -> list[str] | None:
+    """`git patch-id --stable` over a patch stream; the output lines are `<patch-id> <commit-or-empty>`."""
+    done = subprocess.run(["git", "-C", cwd, "patch-id", "--stable"], input=data,
+                          capture_output=True, timeout=20)
+    if done.returncode != 0:
+        return None
+    return [line.split()[0] for line in done.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+
+
+def _squash_patch_merged(branch: str, cwd: str) -> bool:
+    """True when one commit of origin/main carries the branch's whole change as the same patch (its patch-id equals the
+    patch-id of `git diff <merge-base> <branch>`). It works after main moved on: the squash commit keeps its patch
+    even when later commits changed the same files. Only the commits since the merge-base are read (the newest
+    PATCH_LOG_LIMIT). Empty branch diff, no merge-base, or any git error - False (fail closed)."""
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"],
+                          capture_output=True, text=True, timeout=10)
+    if base.returncode != 0 or not base.stdout.strip():
+        return False
+    start = base.stdout.strip()
+    diff = subprocess.run(["git", "-C", cwd, "diff", "--no-renames", "--no-color", "--no-ext-diff", start, branch],
+                          capture_output=True, timeout=20)
+    if diff.returncode != 0 or not diff.stdout:
+        return False
+    mine = _patch_ids(diff.stdout, cwd)
+    if not mine or len(mine) != 1:
+        return False
+    log = subprocess.run(["git", "-C", cwd, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff",
+                          "-n", PATCH_LOG_LIMIT, "origin/main", f"^{start}"], capture_output=True, timeout=20)
+    if log.returncode != 0:
+        return False
+    theirs = _patch_ids(log.stdout, cwd) or []
+    return mine[0] in theirs
+
+
+def _all_cherry_in_origin(branch: str, cwd: str) -> bool:
+    """`git cherry origin/main <branch>`: at least one commit, and every line marked `-` (each commit's patch is in
+    origin/main already). A `+` line - that commit is not there."""
+    done = subprocess.run(["git", "-C", cwd, "cherry", "origin/main", branch], capture_output=True, text=True, timeout=10)
+    if done.returncode != 0:
+        return False
+    marks = [line.split()[0] for line in done.stdout.splitlines() if line.strip()]
+    return bool(marks) and all(mark == "-" for mark in marks)
+
+
 def _merged_into_origin(branch: str, cwd: str) -> bool:
-    """True when the branch is in origin/main: it is an ancestor, or its changes are there as content (a squash
-    merge, see _squash_merged). Any git error - False (the branch is not known to be merged, so the owner's yes is
-    needed). The same patches by git cherry are not enough: a later change on main to a file the branch changed
-    means the branch is not merged as it now stands."""
+    """True when the branch is in origin/main: it is an ancestor, or every commit of it is there as the same patch
+    (git cherry), or its changes are there as content (a squash merge, see _squash_merged), or one commit of
+    origin/main has the same patch (_squash_patch_merged, 0.10.48). Any git error - False (the branch is not known to
+    be merged, so the owner's yes is needed). The commit message is not read: a task number in it proves nothing."""
     if not branch or branch.startswith("-"):
         return False
     try:
         if subprocess.run(["git", "-C", cwd, "merge-base", "--is-ancestor", branch, "origin/main"],
                           capture_output=True, timeout=10).returncode == 0:
             return True
-        return _squash_merged(branch, cwd)
+        if _all_cherry_in_origin(branch, cwd):
+            return True
+        if _squash_merged(branch, cwd):
+            return True
+        return _squash_patch_merged(branch, cwd)
     except Exception:
         return False
 
@@ -275,6 +326,8 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None) -> list[str] | None:
                         continue
                     if cfg is not None and archive_evidence.branch_archived(cfg, here, b):
                         continue  # the whole change is saved in the archive as the same patch
+                    if cfg is not None and archive_evidence.branch_bundled(cfg, here, b):
+                        continue  # 0.10.48: the archive holds a verified git bundle at the branch's current tip
                     names += [b, here]
             elif kind == "git stash drop/clear":
                 if sub != "stash" or len(words) != 2 or words[0] != "drop" or not STASH_REF.match(words[1]):
@@ -798,6 +851,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         # the agent's own registered test artifacts, unreferenced (artifacts.py, 0.10.42): no question
         if not recursive_ok:
             recursive_ok = artifacts.recursive_allowed(cmd, cfg)
+        # 0.10.48: a folder the agent created, all of whose files are the agent's registered files (agent_registry.py)
+        if not recursive_ok:
+            recursive_ok = agent_registry.recursive_own_folder(cmd, cfg)
         if not recursive_ok and marker:
             named = _delete_args(pipes)
             recursive_ok = bool(named) and owner_approval.approved(payload, cfg, named)
@@ -808,7 +864,11 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
 
     ext_list = [e.strip().lstrip(".") for e in cfg.get("hooks.model_extensions") if e.strip().lstrip(".")]
     protected = [norm(x) for x in cfg.get("hooks.protected_dirs")]
-    if ext_list or protected:
+    # 0.10.48: files with an own extension (hooks.own_test_extensions) inside a zone (hooks.own_test_zones) are read-only
+    # from shell too, unless the agent's registry has them; outside the zones they are not touched
+    own_zone = bool(agent_registry.zone_roots(cfg)) and agent_registry.own_ext_re(cfg) is not None
+    own_exts = agent_registry.own_ext_list(cfg)
+    if ext_list or protected or own_zone:
         ext_re = (re.compile(r"\.(?:" + "|".join(re.escape(e) for e in ext_list) + r")(?![\w])", re.I)
                   if ext_list else None)
         exempt = [norm(x) for x in cfg.get("hooks.model_exempt_dirs")]
@@ -820,9 +880,11 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
             for stage in pipe:
                 name, args, _ = cmdparse.head_args(stage)
                 for tok, dyn in _targets(name, args, stage):
-                    if not _path_hit(tok, dyn, ext_re, protected, exempt, ext_list):
+                    zone_hit = own_zone and not dyn and agent_registry.own_zone_file(cfg, tok)
+                    if not zone_hit and not _path_hit(tok, dyn, ext_re, protected, exempt, ext_list):
                         continue
-                    if name in DELETE_NAMES and deletion.own_test_allowed(cmd, tok, reg_lines, forbidden, ext_list):
+                    if name in DELETE_NAMES and deletion.own_test_allowed(cmd, tok, reg_lines, forbidden,
+                                                                          list(ext_list) + own_exts):
                         continue
                     hits.append(tok)
         # the owner's own yes (owner_approval.py): the marker and every named path in his recent approval

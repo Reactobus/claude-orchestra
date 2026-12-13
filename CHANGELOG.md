@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.48
+
+- Feature: `git branch -D` of a branch already in `origin/main` needs no yes also when one commit of `origin/main` has the
+  branch's whole diff as the same patch (patch-id), or when `git cherry` marks every commit of the branch as present.
+  The check holds after later commits on `origin/main` changed the same files (a squash commit keeps its patch; a later
+  revert does not remove the branch from the merged set). The commit message is never read.
+- Feature: `git branch -D` of an unmerged branch needs no yes when the archive (`guard.archive_dir`) holds
+  `<branch with / as __>.bundle` that `git bundle verify` accepts and whose tip is the branch's current tip. A branch that
+  moved on after the bundle keeps the yes. Module `hooks/impl/archive_evidence.py` (`branch_bundled`).
+- Feature: the agent's own files in project zones. New settings `hooks.own_test_zones` (folders) and
+  `hooks.own_test_extensions` (extensions), empty by default. A new file with such an extension created in a zone is
+  recorded in `agent-created.jsonl`, and a plain rm of it needs no yes; a folder the agent created is recorded too, and
+  a recursive delete of it by its exact path needs no yes while every file in it is recorded. Masks, files outside the
+  zones and files the agent did not create stay refused.
+- Feature: Blender MCP calls (`mcp__blender__execute_blender_code`) are recorded by the new hook `blender_registry.py`
+  (PreToolUse and PostToolUse): zone paths named in the code that did not exist before the call and exist after it are
+  recorded as the agent's. Tests: `tests/test_agent_zone_registry.py`, `tests/test_branch_bundle_archive.py`,
+  `tests/test_squash_merged_branch.py`.
+
 ## 0.10.47
 
 - Fix: the exemption of a type in `ladder.exempt_agent_types` no longer skips a launch whose prompt names a task. A

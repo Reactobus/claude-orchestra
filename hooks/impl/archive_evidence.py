@@ -86,3 +86,42 @@ def worktree_archived(cfg, folder: str) -> bool:
     if not patch:
         return True  # nothing uncommitted: nothing to save
     return _saved(patch, cfg)
+
+
+def bundle_name(branch: str) -> str:
+    """File name of a branch's bundle in the archive: the branch with `/` replaced by `__`, plus `.bundle`."""
+    return branch.replace("/", "__") + ".bundle"
+
+
+def branch_bundled(cfg, repo: str, branch: str) -> bool:
+    """True when the archive holds `<branch>.bundle` (see bundle_name), `git bundle verify` passes, and the bundle's
+    tip for refs/heads/<branch> is the branch's current tip. A branch that moved on after the bundle is not saved:
+    the owner's yes is needed (0.10.48). Any error - False (fail closed)."""
+    if not branch or branch.startswith("-") or ".." in branch.split("/"):
+        return False
+    folder = archive_dir(cfg)
+    if folder is None:
+        return False
+    bundle = folder / bundle_name(branch)
+    if not bundle.is_file():
+        return False
+    try:
+        verify = subprocess.run(["git", "-C", repo, "bundle", "verify", str(bundle)], capture_output=True,
+                                timeout=GIT_TIMEOUT)
+        if verify.returncode != 0:
+            return False
+        heads = subprocess.run(["git", "-C", repo, "bundle", "list-heads", str(bundle)], capture_output=True,
+                               text=True, timeout=GIT_TIMEOUT)
+        tip = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}"],
+                             capture_output=True, text=True, timeout=GIT_TIMEOUT)
+    except Exception:
+        return False
+    if heads.returncode != 0 or tip.returncode != 0:
+        return False
+    tip_sha = tip.stdout.strip()
+    bundled = {}
+    for line in heads.stdout.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            bundled[parts[1]] = parts[0]
+    return bool(tip_sha) and bundled.get(f"refs/heads/{branch}") == tip_sha

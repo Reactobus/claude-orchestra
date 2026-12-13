@@ -133,6 +133,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "mcp__blender__execute_blender_code",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" blender_registry.py pre",
+            "timeout": 5
+          }
+        ]
+      },
+      {
         "matcher": "Bash|PowerShell",
         "hooks": [
           {
@@ -315,6 +325,16 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" agent_registry.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__blender__execute_blender_code",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" blender_registry.py post",
             "timeout": 5
           }
         ]

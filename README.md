@@ -140,7 +140,13 @@ folders as read-only. The default extension list is empty (no file type is prote
 written by the hook `agent_registry.py` only: it lists the model files the agent itself created (a Write that created
 a new file created at most 10 minutes earlier, or the answer of one plain curl upload to a local `/api/` address with
 `saved` / `path`; a chain, a pipe, echo or a GET records nothing). A plain `rm` of a listed file needs no question; a
-file that is not listed stays read-only. Entries are dropped by the hook when the file is gone. The model cannot add lines (shell
+file that is not listed stays read-only. Entries are dropped by the hook when the file is gone.
+Zones (0.10.48): the project sets `hooks.own_test_zones` (folders) and `hooks.own_test_extensions` (for example `["stl", "blend",
+"png", "jpg", "3mf", "json", "gz"]`) in its `orchestra.json`. A new file with one of these extensions created in a zone is
+recorded the same way (Write, or a Blender MCP call: `blender_registry.py` compares the paths named in the code before and
+after the call; a file that existed before is never recorded). A folder the agent created inside a zone is recorded too;
+a recursive delete of it by its exact path needs no yes only while every file in it is a recorded file of the agent. Masks,
+files outside the zones and files the owner added later stay refused. The model cannot add lines (shell
 writes are denied, an added line by Edit or Write asks the owner; removing lines is allowed).
 
 The agent's own test artifacts (copies, probe uploads, test folders) are recorded with `scripts/artifacts.sh add <path> --task N --agent NAME`
@@ -430,7 +436,8 @@ Off by default (enable with `"hooks": {"<switch>": true}`):
 | migration_rule.py | PreToolUse Agent, SendMessage | denies waiving a "migrate what you touch" project rule (text and names from `migration_rule.*`) |
 | context_guard.py | PreToolUse SendMessage; UserPromptSubmit (`prompt`, arms the owner's `same agent:` waiver) | denies messages to an agent whose context grew past the limit; the waiver must come from the owner's prompt |
 | part_done_nudge.py | PostToolUse Bash | after a push by a large-context subagent: write the resume note and finish |
-| agent_registry.py | PostToolUse Write, Bash, PowerShell | records the model files the agent created (`agent-created.jsonl`) and drops the entries of deleted files |
+| agent_registry.py | PostToolUse Write, Bash, PowerShell | records the model files and zone files (`hooks.own_test_zones`) and folders the agent created (`agent-created.jsonl`) and drops the entries of deleted files |
+| blender_registry.py | PreToolUse and PostToolUse mcp__blender__execute_blender_code | notes the zone paths named in the Blender code that do not exist yet, records those that exist after the call (same registry) |
 | artifact_question.py | Stop | blocks a reply that asks to delete the agent's own recorded test artifacts or a test root (`artifacts.test_roots`) |
 
 Writes to tracked files from the shell (`>`, `tee`, `sed -i`, `python -c "open(..., 'w')"`, `Set-Content`) are denied
@@ -458,7 +465,9 @@ Work saved in the project archive needs no yes (`archive_evidence.py`, folder `g
 bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>` is allowed when an
 archive file holds the same bytes as `git diff HEAD --binary` of that folder (a clean folder needs no archive; a folder
 with untracked files is never saved by this rule). `git branch -D <branch>` of a branch not merged into origin/main is
-allowed when an archive file holds the same bytes as `git diff origin/main...<branch> --binary`. Without a matching
+allowed when an archive file holds the same bytes as `git diff origin/main...<branch> --binary`, or when the archive holds
+`<branch with / as __>.bundle` (archive it with `git bundle create <archive>/<name>.bundle <branch>`) that `git bundle verify`
+accepts and whose tip is the branch's current tip (a branch that moved on after the bundle needs the yes again). Without a matching
 archive file the owner's yes naming the object is still needed. `worktree remove --force` also deletes ignored files
 (output/, .venv), which the patch does not cover; a plain `git worktree remove` already deleted them. The archive is compared by sha256 of the whole file: one changed byte is a different patch.
 Three git operations are lifted by a yes that names the exact object, no marker needed: `git branch -D <branch>`,
@@ -468,10 +477,13 @@ command and by `git -C <dir>`. The yes must name the object and that folder (ful
 cannot be told (a variable, a substitution, a subshell) is refused. The yes is the owner's prompt or the newest answer
 of an AskUserQuestion dialog after it; the answer must start with an approval word and carry no negation, and the dialog
 text must name the object. A branch already merged into `origin/main` is deleted without a yes, checked in the folder the command runs in:
-it is an ancestor of `origin/main`, or its changes are in `origin/main` as content (a squash merge): for every file the
-branch changed against the merge-base, the file in `origin/main` equals the file at the branch's end, and a file the
-branch deleted is absent there too. A file changed later on `origin/main` keeps the yes needed; the check uses the local
-`origin/main`, so run `git fetch` first. `reset --hard`, rebase, force push, `clean -f`,
+it is an ancestor of `origin/main`; or every commit of it is in `origin/main` as the same patch (`git cherry` marks all of
+them `-`); or its changes are in `origin/main` as content (a squash merge): for every file the branch changed against the
+merge-base, the file in `origin/main` equals the file at the branch's end, and a file the branch deleted is absent there
+too; or one commit of `origin/main` has the same patch-id as the branch's whole diff against the merge-base (a squash
+commit still counts after later commits on `origin/main` changed the same files). The commit message is never read. A
+branch with a commit that is not in `origin/main` keeps the yes needed; the check uses the local `origin/main`, so run
+`git fetch` first. `reset --hard`, rebase, force push, `clean -f`,
 `checkout --force`, `stash clear` and history rewrites are never lifted, whatever the yes says. Each yes lifts one
 command, compound commands included.
 

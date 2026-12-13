@@ -60,6 +60,8 @@ DEFAULTS: dict[str, Any] = {
     "hooks.model_exempt_dirs": ["output", "tests/fixtures"],
     "hooks.delete_allow_file": ".claude/hooks/delete-allow.txt",
     "hooks.own_test_registry": "",           # registry of own test files; empty - <paths.state_dir>/own-test-files.txt
+    "hooks.own_test_zones": [],              # folders where files the agent creates count as its own (0.10.48); the project sets them in orchestra.json; empty - nothing
+    "hooks.own_test_extensions": [],         # extensions of such files (without the dot), e.g. ["stl", "blend", "png"]; empty - no zone files
     "hooks.own_test_forbidden": [],          # roots the registry does not accept (user models); the project sets its own paths in orchestra.json (plugin default - empty)
     "artifacts.roots": [],                   # folders where the agent may record its test artifacts (artifacts.py); absolute or from the project; empty - nothing is recorded
     "artifacts.reference_check": [],         # argv that finds references to an artifact: exit 0 - none; {path} (forward slashes), {path_alt} (JSON-escaped backslashes), {name} (last part of the path, the job id); empty - nothing is removed
