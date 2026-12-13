@@ -873,7 +873,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                   if ext_list else None)
         exempt = [norm(x) for x in cfg.get("hooks.model_exempt_dirs")]
         # own test files: the owner's registry (own-test-files.txt) and the files the agent created (agent_registry.py)
-        reg_lines = read_lines(own_registry_path(cfg)) + agent_registry.read_paths(cfg)
+        reg_lines = read_lines(own_registry_path(cfg))
+        agent_lines = agent_registry.read_paths(cfg)  # 0.10.48: zone lines outrank the forbidden roots (0.10.49)
+        zones = agent_registry.zone_roots(cfg)
         forbidden = list(cfg.get("hooks.own_test_forbidden"))
         hits: list[str] = []
         for pipe in pipes:
@@ -883,8 +885,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                     zone_hit = own_zone and not dyn and agent_registry.own_zone_file(cfg, tok)
                     if not zone_hit and not _path_hit(tok, dyn, ext_re, protected, exempt, ext_list):
                         continue
-                    if name in DELETE_NAMES and deletion.own_test_allowed(cmd, tok, reg_lines, forbidden,
-                                                                          list(ext_list) + own_exts):
+                    if name in DELETE_NAMES and deletion.own_test_allowed(
+                            cmd, tok, reg_lines, forbidden, list(ext_list) + own_exts,
+                            agent_lines=agent_lines, zones=zones):
                         continue
                     hits.append(tok)
         # the owner's own yes (owner_approval.py): the marker and every named path in his recent approval

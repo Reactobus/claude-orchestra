@@ -146,7 +146,9 @@ Zones (0.10.48): the project sets `hooks.own_test_zones` (folders) and `hooks.ow
 recorded the same way (Write, or a Blender MCP call: `blender_registry.py` compares the paths named in the code before and
 after the call; a file that existed before is never recorded). A folder the agent created inside a zone is recorded too;
 a recursive delete of it by its exact path needs no yes only while every file in it is a recorded file of the agent. Masks,
-files outside the zones and files the owner added later stay refused. The model cannot add lines (shell
+files outside the zones and files the owner added later stay refused. A zone inside a `hooks.own_test_forbidden` root still
+works: the agent's registry lines strictly inside a zone are not dropped by the ban (0.10.49); own-test-files.txt lines
+under a forbidden root are always dropped. The model cannot add lines (shell
 writes are denied, an added line by Edit or Write asks the owner; removing lines is allowed).
 
 The agent's own test artifacts (copies, probe uploads, test folders) are recorded with `scripts/artifacts.sh add <path> --task N --agent NAME`

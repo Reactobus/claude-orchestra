@@ -162,25 +162,42 @@ def _norm_model_path(path: str, extensions=()) -> str | None:
     return norm if ext_re and ext_re.search(norm) and not norm.endswith("/") else None
 
 
-def registry_paths(registry_lines: list[str], forbidden: list[str], extensions=()) -> set[str]:
-    """Registry of own test files: a line = the exact path of one file; forbidden roots are dropped."""
+def _under(norm: str, root: str) -> bool:
+    return norm == root or norm.startswith(root + "/")
+
+
+def registry_paths(registry_lines: list[str], forbidden: list[str], extensions=(), agent_lines: list[str] = (),
+                   zones: list[str] = ()) -> set[str]:
+    """Registry of own test files. A line of `registry_lines` (own-test-files.txt) is the exact path of one file; a
+    forbidden root drops it. A line of `agent_lines` (agent-created.jsonl, 0.10.48) is dropped by a forbidden root only
+    when it is not strictly inside one of `zones` (hooks.own_test_zones): the owner's narrow zone outranks the wide ban."""
     banned = [f.replace("\\", "/").lower().rstrip("/") for f in forbidden if f.strip()]
+    zone_roots = [z.replace("\\", "/").lower().rstrip("/") for z in zones if z.strip()]
     out = set()
     for line in registry_lines:
         norm = _norm_model_path(line.split("#", 1)[0], extensions)
         if not norm:
             continue
-        if any(norm == b or norm.startswith(b + "/") for b in banned):
+        if any(_under(norm, b) for b in banned):
+            continue
+        out.add(norm)
+    for line in agent_lines:
+        norm = _norm_model_path(line.split("#", 1)[0], extensions)
+        if not norm:
+            continue
+        in_zone = any(norm.startswith(z + "/") for z in zone_roots)
+        if not in_zone and any(_under(norm, b) for b in banned):
             continue
         out.add(norm)
     return out
 
 
-def own_test_allowed(cmd: str, path: str, registry_lines: list[str], forbidden: list[str], extensions=()) -> bool:
+def own_test_allowed(cmd: str, path: str, registry_lines: list[str], forbidden: list[str], extensions=(),
+                     agent_lines: list[str] = (), zones: list[str] = ()) -> bool:
     try:
         if MUTATING.search(cmd) or RECURSIVE.search(cmd):
             return False
         norm = _norm_model_path(path, extensions)
-        return norm is not None and norm in registry_paths(registry_lines, forbidden, extensions)
+        return norm is not None and norm in registry_paths(registry_lines, forbidden, extensions, agent_lines, zones)
     except Exception:
         return False

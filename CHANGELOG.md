@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.49
+
+- Fix: a zone inside a `hooks.own_test_forbidden` root works. The agent's registry lines (agent-created.jsonl) that lie
+  strictly inside one of `hooks.own_test_zones` are no longer dropped by the forbidden roots; before, the agent's own files
+  in such a zone were never deletable. Lines of own-test-files.txt under a forbidden root are still dropped, and an agent
+  line outside the zones under a forbidden root is still dropped. `deletion.registry_paths` (new keywords `agent_lines`,
+  `zones`); tests `tests/test_forbidden_zone_registry.py`.
+
 ## 0.10.48
 
 - Feature: `git branch -D` of a branch already in `origin/main` needs no yes also when one commit of `origin/main` has the
