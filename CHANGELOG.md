@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.51
+
+- Command guard (`guard.py`): closes the gap where `git clean` deleted without `-f`. A `git clean` without `-f` (and
+  without a dry run `-n`) is now refused when `clean.requireForce` is switched off in the same command: `git -c
+  clean.requireForce=false clean -dx`, `--config-env`, or `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` /
+  `GIT_CONFIG_PARAMETERS` in the environment.
+- `git config clean.requireForce <false>` (any scope: `--global`, `--local`, `--worktree`, `--file`) is refused with
+  a reason: it switches off git's own guard for every later `git clean`. Reading it, `true` and `--unset` pass.
+- Tests: `tests/test_clean_guard.py` (blocked, allowed, and the `clean -f` cases that stay blocked).
+
 ## 0.10.50
 
 - Stop guard (`orphan_stop.py`, new hook after `deferral_guard.py`): the orchestrator's turn cannot end over an abandoned

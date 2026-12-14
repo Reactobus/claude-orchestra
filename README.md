@@ -403,7 +403,7 @@ On by default:
 | start_work_scope.py | UserPromptSubmit | "let's start" does not authorize edits without a plan |
 | humanizer_guard.py | UserPromptSubmit, PreToolUse, Stop | prose for people goes through the humanizer skill |
 | cold_reader.py | UserPromptSubmit, PreToolUse, Stop | text for others must not carry traces of the chat |
-| validate-bash.sh / guard.py | PreToolUse Bash, PowerShell | destructive git, recursive deletes, protected model files (`hooks.model_extensions`) |
+| validate-bash.sh / guard.py | PreToolUse Bash, PowerShell | destructive git (incl. `git clean` without `-f` when `clean.requireForce` is switched off by `-c`, `--config-env`, `GIT_CONFIG_*` or `git config clean.requireForce false`; the dry run `-n` passes), recursive deletes, protected model files (`hooks.model_extensions`) |
 | env_dump_guard.py | PreToolUse Bash, PowerShell | dumping the whole environment: ask (deny in bypass mode) |
 | allow_guard.py | PreToolUse Bash, PowerShell | subagent runs `lockq.sh allow` (one-time heavy-run permission): deny; the main session passes |
 | api_secret_echo_guard.py | PreToolUse Bash, PowerShell | `curl` with a secret that prints the response: ask |
@@ -486,8 +486,9 @@ merge-base, the file in `origin/main` equals the file at the branch's end, and a
 too; or one commit of `origin/main` has the same patch-id as the branch's whole diff against the merge-base (a squash
 commit still counts after later commits on `origin/main` changed the same files). The commit message is never read. A
 branch with a commit that is not in `origin/main` keeps the yes needed; the check uses the local `origin/main`, so run
-`git fetch` first. `reset --hard`, rebase, force push, `clean -f`,
-`checkout --force`, `stash clear` and history rewrites are never lifted, whatever the yes says. Each yes lifts one
+`git fetch` first. `reset --hard`, rebase, force push, `clean -f`, a `git clean` without `-f` that runs with
+`clean.requireForce` switched off in the same command or by `git config clean.requireForce false` (git's own guard
+against `clean` without `-f`), `checkout --force`, `stash clear` and history rewrites are never lifted, whatever the yes says. Each yes lifts one
 command, compound commands included.
 
 ## Troubleshooting

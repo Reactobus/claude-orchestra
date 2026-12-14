@@ -102,7 +102,63 @@ def _git_parts(args: list) -> tuple[str, list, list[str]]:
     return args[i][0], args[i + 1:], configs
 
 
-def git_findings(args: list, allow_remote_delete: bool = False) -> list[str]:
+# --- clean.requireForce (0.10.51): `git clean` without -f refuses only while the setting is on (the default).
+# Switching it off in the same command (-c, --config-env, GIT_CONFIG_*) or in the config (git config) removes the guard.
+FALSE_WORDS = {"", "false", "no", "off", "0"}  # git reads these as boolean false
+CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment"}
+CLEAN_OFF_CONFIG = ("git config clean.requireForce set to false (this switches off the -f guard of git clean: every "
+                    "git clean would delete without -f)")
+CLEAN_OFF_RUN = ("git clean without -f while clean.requireForce is off (-c, --config-env or GIT_CONFIG_* in this command): "
+                 "untracked and ignored files are deleted without the -f guard. The dry run (-n) is allowed")
+ENV_KEY = re.compile(r"\bGIT_CONFIG_KEY_(\d+)\s*=\s*['\"]?([^\s'\";&|]+)", re.I)
+ENV_VALUE = re.compile(r"\bGIT_CONFIG_VALUE_(\d+)\s*=\s*(['\"]?)([^\s'\";&|]*)\2", re.I)
+ENV_PARAMS = re.compile(r"\bGIT_CONFIG_PARAMETERS\b[^\n]*?'clean\.requireforce'\s*=\s*'(?:false|no|off|0|)'", re.I)
+
+
+def _config_off(setting: str) -> bool:
+    """A `key=value` setting (git -c) that switches clean.requireForce off. `key` alone means true: not off."""
+    key, sep, value = setting.partition("=")
+    return bool(sep) and key.lower() == "clean.requireforce" and value.strip().lower() in FALSE_WORDS
+
+
+def _clean_off_by_config(args: list, configs: list[str]) -> bool:
+    """-c clean.requireForce=<false>, or --config-env=clean.requireForce=<VAR> (the value comes from a variable: refused)."""
+    words = [w[0] for w in args]
+    for i, t in enumerate(words):
+        if t.startswith("--config-env"):  # `--config-env=KEY=VAR` or `--config-env KEY=VAR`
+            value = t.split("=", 1)[1] if "=" in t else (words[i + 1] if i + 1 < len(words) else "")
+            if "clean.requireforce" in value.lower():
+                return True
+    return any(_config_off(c) for c in configs)
+
+
+def clean_env_off(cmd: str) -> bool:
+    """A GIT_CONFIG_KEY_n=clean.requireForce with VALUE_n false-like, or GIT_CONFIG_PARAMETERS setting it false."""
+    keys = {n: k for n, k in ENV_KEY.findall(cmd)}
+    values = {n: v for n, _q, v in ENV_VALUE.findall(cmd)}
+    if any(k.lower() == "clean.requireforce" and values.get(n, "").lower() in FALSE_WORDS for n, k in keys.items()):
+        return True
+    return bool(ENV_PARAMS.search(cmd))
+
+
+def _clean_config_write(sargs: list) -> bool:
+    """`git config [scope] clean.requireForce <false-like>`: a write (two positional words), not a read or --unset."""
+    positional, skip = [], False
+    for w in sargs:
+        if skip:
+            skip = False
+            continue
+        if w[0] in CONFIG_VALUE_OPTS:
+            skip = True
+            continue
+        if not w[0].startswith("-"):
+            positional.append(w[0])
+    return len(positional) >= 2 and positional[0].lower() == "clean.requireforce" and \
+        positional[1].strip().lower() in FALSE_WORDS
+
+
+def git_findings(args: list, allow_remote_delete: bool = False, clean_off: bool = False) -> list[str]:
+    """clean_off: the command sets clean.requireForce off in the environment (clean_env_off), see the clean branch."""
     sub, sargs, configs = _git_parts(args)
     found: list[str] = []
     for c in configs:  # an alias runs its value as a git command: check the value too
@@ -116,6 +172,7 @@ def git_findings(args: list, allow_remote_delete: bool = False) -> list[str]:
         flags.append(w[0])
     paths = [w[0] for w in sargs]
     force = any(_short(f, "f") or _lng(f, "--force", 5) for f in flags)
+    dry_run = any(_short(f, "n") or _lng(f, "--dry-run", 5) for f in flags)
     if sub == "reset" and any(_lng(f, "--hard", 4) or _lng(f, "--merge", 4) or _lng(f, "--keep", 4) for f in flags):
         found.append("git reset --hard (or --merge / --keep)")
     elif sub == "rebase" and not any(_lng(f, "--" + w, 4) for f in flags for w in ("abort", "continue", "skip", "quit")):
@@ -130,6 +187,10 @@ def git_findings(args: list, allow_remote_delete: bool = False) -> list[str]:
                 found.append(REMOTE_DELETE_TEXT)
     elif sub == "clean" and force:
         found.append("git clean -f")
+    elif sub == "clean" and not dry_run and (clean_off or _clean_off_by_config(args, configs)):
+        found.append(CLEAN_OFF_RUN)
+    elif sub == "config" and _clean_config_write(sargs):
+        found.append(CLEAN_OFF_CONFIG)
     elif sub in ("checkout", "restore", "switch"):
         if sub != "restore" and force:
             found.append(f"git {sub} --force (discards local changes)")
@@ -308,7 +369,7 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None) -> list[str] | None:
                 continue
             if name != "git":
                 continue
-            found = git_findings(args)
+            found = git_findings(args, clean_off=clean_env_off(raw_cmd))
             if not found:
                 continue
             sub, sargs, configs = _git_parts(args)
@@ -433,7 +494,7 @@ def destructive_findings(cmd: str, allow_remote_delete: bool = False) -> list[st
             if any(w[2] and DEV_TARGET.match(w[0]) for w in stage):
                 found.append("write to a disk device")
             if name == "git":
-                found += git_findings(args, allow_remote_delete)
+                found += git_findings(args, allow_remote_delete, clean_env_off(cmd))
             elif name not in LOOKUP_NAMES and DISK_HOST.search(" ".join(w[0] for w in stage)):
                 found.append("disk operation or machine reboot")
     # A command inside a shell (powershell -Command "...", bash -c, ssh) - all its text is the command; in a plain
