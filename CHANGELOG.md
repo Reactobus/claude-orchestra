@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.50
+
+- Stop guard (`orphan_stop.py`, new hook after `deferral_guard.py`): the orchestrator's turn cannot end over an abandoned
+  working copy. A copy with uncommitted edits or commits outside the base branch, idle for `orphans.stop_idle_min`
+  minutes (default 360), blocks the Stop once, unless the board has a line about its task that names a live agent
+  (an id of a running ladder attempt; the board may write its first 8 characters) or says "waits for owner: <what>". `orphans-ignore.txt` still exempts a copy.
+  Silent on any error. Switch: `orphans.stop_check`.
+- Tests: `tests/test_orphan_stop.py` on synthetic git copies (block, live agent, owner wait, young copy, ignored, commits, clean).
+
 ## 0.10.49
 
 - Fix: a zone inside a `hooks.own_test_forbidden` root works. The agent's registry lines (agent-created.jsonl) that lie

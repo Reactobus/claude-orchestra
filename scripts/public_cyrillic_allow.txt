@@ -60,3 +60,7 @@ tests/test_script_fixes.py
 tests/test_secret_in_temp.py
 tests/test_start_work_scope.py
 tests/test_stop_loop_guard.py
+hooks/impl/orphan_stop.py
+tests/test_orphan_stop.py
+tests/test_owner_order.py
+docs/model-ladder.md

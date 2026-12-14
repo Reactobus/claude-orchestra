@@ -136,6 +136,11 @@ def scenarios(project: Path) -> dict[str, list[tuple[str, dict | None, str, str]
              stop("Next queue: task 101 after the current chain."),
              "silent", ""),
         ],
+        "orphan_stop.py": [
+            ("a Stop of a session that is not the orchestrator - silent",
+             stop("Done."),
+             "silent", ""),
+        ],
         "clickup.py": [
             ("\"done\" - an offer to record it in ClickUp",
              {"hook_event_name": "UserPromptSubmit",

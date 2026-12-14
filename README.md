@@ -410,6 +410,7 @@ On by default:
 | ladder.py | PreToolUse/PostToolUse Agent, Stop | ladder line check, attempt record, reminder to close attempts |
 | deferral_guard.py | Stop | orchestrator sessions: a task deferred to "later" without a named reason (shared file, dependency) while fewer than `guard.parallel_min` agents run: block once |
 | orphans.py | UserPromptSubmit | reports orphaned processes and worktrees |
+| orphan_stop.py | Stop | orchestrator sessions: a working copy with work that has not moved for `orphans.stop_idle_min` minutes (360), with no live agent or "waits for owner: <what>" line on the board for its task: block once |
 | post_edit_check.py | PostToolUse Edit, Write | syntax check of the edited file and `project.check_command` |
 | code_claim_evidence.py | Stop, SubagentStop | a "CONFIRMED" label from a single code read: block |
 | secret_in_temp.py | Stop, SubagentStop | advice to put a secret into a temp folder: block |
