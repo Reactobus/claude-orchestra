@@ -143,6 +143,19 @@ def recursive_allowed(cmd: str, lines: list[str]) -> bool:
         return False
 
 
+def agent_test_allowed(cmd: str, templates: list[str]) -> bool:
+    """0.10.52: a recursive delete of exactly one agent test folder: a template `hooks.agent_test_dirs` with `<N>` for
+    one folder name (`C:/work/agent-tests/<N>` -> the mask `C:/work/agent-tests/*`). The folder itself is allowed, its root
+    is not (no trailing `/`), nor a path two levels down, `..`, a variable or a mask in the command."""
+    try:
+        lines = [str(t).strip().replace("<N>", "*") for t in templates if str(t).strip() and "<N>" in str(t)]
+        if not lines:
+            return False
+        return recursive_allowed(cmd, lines)
+    except Exception:
+        return False
+
+
 def _model_ext_re(extensions) -> "re.Pattern[str] | None":
     """Regular expression of the protected extensions (key hooks.model_extensions); None - the list is empty."""
     exts = [e.strip().lstrip(".") for e in (extensions or []) if e and e.strip().lstrip(".")]

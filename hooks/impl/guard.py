@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import posixpath
+from collections import Counter
 import re
 import subprocess
 import sys
@@ -289,6 +290,75 @@ def _all_cherry_in_origin(branch: str, cwd: str) -> bool:
     return bool(marks) and all(mark == "-" for mark in marks)
 
 
+def _task_number(branch: str) -> str | None:
+    """The task number of a branch name: the first run of 2-4 digits (`perf/706-ch3a` -> 706). None without one."""
+    found = re.search(r"(?<!\d)(\d{2,4})(?!\d)", branch)
+    return found.group(1) if found else None
+
+
+def _task_in_main_since(branch: str, base: str, cwd: str) -> bool:
+    """0.10.52: the branch's task number is in a commit message of origin/main made after the merge-base (the squash
+    commit names its task: `(706 ch3a, 0.325.6)`). No number in the branch name - False."""
+    number = _task_number(branch)
+    if not number:
+        return False
+    log = subprocess.run(["git", "-C", cwd, "log", "--format=%B%x00", "-n", PATCH_LOG_LIMIT, "origin/main", f"^{base}"],
+                         capture_output=True, timeout=20)
+    if log.returncode != 0:
+        return False
+    pattern = re.compile(r"(?<!\d)" + number + r"(?!\d)")
+    return any(pattern.search(msg) for msg in log.stdout.decode("utf-8").split("\0"))
+
+
+def _file_lines(cwd: str, rev: str, path: str) -> list[str] | None:
+    """Lines of `path` at `rev`; None - the file is not there. Undecodable text raises (the caller fails closed)."""
+    done = subprocess.run(["git", "-C", cwd, "show", f"{rev}:{path}"], capture_output=True, timeout=20)
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8").split("\n")
+
+
+def _content_in_main(branch: str, base: str, cwd: str) -> bool:
+    """0.10.52: every change of the branch (against its merge-base) is in origin/main as content, although the main
+    file may hold more (a squash merge with other work, a version bump, CHANGELOG). Per file: each added line occurs in
+    origin/main at least as often as the branch adds it; each removed line occurs there no more than the base keeps it
+    after the branch's removals. A file the branch deleted must hold none of its base lines; a file only the branch has
+    is not in main - False. Binary change - False."""
+    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base, branch],
+                           capture_output=True, timeout=10)
+    if names.returncode != 0:
+        return False
+    files = [f.decode("utf-8") for f in names.stdout.split(b"\0") if f]
+    for path in files:
+        diff = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff",
+                               "--no-renames", base, branch, "--", path], capture_output=True, timeout=20)
+        if diff.returncode != 0 or b"Binary files" in diff.stdout or b"GIT binary patch" in diff.stdout:
+            return False
+        added: list[str] = []
+        removed: list[str] = []
+        in_hunk = False
+        for line in diff.stdout.decode("utf-8").split("\n"):
+            if line.startswith("@@"):
+                in_hunk = True
+            elif in_hunk and line.startswith("+"):
+                added.append(line[1:])
+            elif in_hunk and line.startswith("-"):
+                removed.append(line[1:])
+        main_lines = _file_lines(cwd, "origin/main", path)
+        if main_lines is None:
+            if _file_lines(cwd, branch, path) is not None:
+                return False  # the branch has the file, origin/main does not
+            main_lines = []
+        base_lines = _file_lines(cwd, base, path) or []
+        in_main, in_base = Counter(main_lines), Counter(base_lines)
+        add, rem = Counter(added), Counter(removed)
+        if any(in_main[line] < count for line, count in add.items()):
+            return False
+        if any(in_main[line] > in_base[line] - count + add[line] for line, count in rem.items()):
+            return False
+    return True
+
+
 def _merged_into_origin(branch: str, cwd: str) -> bool:
     """True when the branch is in origin/main: it is an ancestor, or every commit of it is there as the same patch
     (git cherry), or its changes are there as content (a squash merge, see _squash_merged), or one commit of
@@ -304,9 +374,21 @@ def _merged_into_origin(branch: str, cwd: str) -> bool:
             return True
         if _squash_merged(branch, cwd):
             return True
-        return _squash_patch_merged(branch, cwd)
+        if _squash_patch_merged(branch, cwd):
+            return True
+        return _task_and_content_in_main(branch, cwd)
     except Exception:
         return False
+
+
+def _task_and_content_in_main(branch: str, cwd: str) -> bool:
+    """0.10.52 (task 676): a squash-merged branch whose squash commit has other work too (the patch-id differs): the
+    task number is in origin/main's log after the merge-base AND every change of the branch is in origin/main."""
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"], capture_output=True, text=True, timeout=10)
+    if base.returncode != 0 or not base.stdout.strip():
+        return False
+    start = base.stdout.strip()
+    return _task_in_main_since(branch, start, cwd) and _content_in_main(branch, start, cwd)
 
 
 CD_NAMES = {"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
@@ -915,6 +997,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         # 0.10.48: a folder the agent created, all of whose files are the agent's registered files (agent_registry.py)
         if not recursive_ok:
             recursive_ok = agent_registry.recursive_own_folder(cmd, cfg)
+        # 0.10.52: one agent test folder of hooks.agent_test_dirs (`<N>` = one folder name): no yes (task 676)
+        if not recursive_ok:
+            recursive_ok = deletion.agent_test_allowed(cmd, list(cfg.get("hooks.agent_test_dirs") or []))
         if not recursive_ok and marker:
             named = _delete_args(pipes)
             recursive_ok = bool(named) and owner_approval.approved(payload, cfg, named)

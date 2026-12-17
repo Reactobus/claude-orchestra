@@ -159,6 +159,10 @@ the project's `artifacts.reference_check` (an argv list; exit 0 - no reference; 
 unreferenced paths. The Stop hook `artifact_question.py` blocks a reply that asks the owner to delete such an artifact or a
 folder in `artifacts.test_roots` (switch `hooks.artifact_question`).
 
+Agent test folders (0.10.52): `hooks.agent_test_dirs` lists templates such as `<root>/<N>`, where `<N>` is exactly one
+folder name. A recursive delete of exactly one such folder needs no yes; the root itself, a folder two levels down, a
+mask or `..` stay blocked. The default is empty (nothing is allowed by this rule).
+
 Names of a particular project are settings, not plugin code; all defaults are empty:
 
 - `presence.mass_programs`, `presence.mass_commands`: programs and command patterns whose run without a narrowing
@@ -484,7 +488,12 @@ it is an ancestor of `origin/main`; or every commit of it is in `origin/main` as
 them `-`); or its changes are in `origin/main` as content (a squash merge): for every file the branch changed against the
 merge-base, the file in `origin/main` equals the file at the branch's end, and a file the branch deleted is absent there
 too; or one commit of `origin/main` has the same patch-id as the branch's whole diff against the merge-base (a squash
-commit still counts after later commits on `origin/main` changed the same files). The commit message is never read. A
+commit still counts after later commits on `origin/main` changed the same files); or (0.10.52) the branch's task number
+(the first run of 2-4 digits in its name, `perf/706-ch3a` -> 706) is a whole number in a commit message of `origin/main`
+after the merge-base AND every change of the branch is in `origin/main` as content: each added line occurs there at least
+as often as the branch adds it, each removed line no more often than the base keeps it after the removals, and a file
+only the branch has is not there. This covers a squash commit that also carries other work (a version bump, CHANGELOG,
+a changed line of the same file). A branch without a number in its name never takes this way. A
 branch with a commit that is not in `origin/main` keeps the yes needed; the check uses the local `origin/main`, so run
 `git fetch` first. `reset --hard`, rebase, force push, `clean -f`, a `git clean` without `-f` that runs with
 `clean.requireForce` switched off in the same command or by `git config clean.requireForce false` (git's own guard

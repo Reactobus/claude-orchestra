@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.52
+
+- Branch clean-up (`guard.py`): a branch squash-merged into `origin/main` counts as merged when its squash commit carries
+  other work too (a version bump, CHANGELOG, a changed line of the same file). Such a branch is deleted without a yes when
+  its task number (from the branch name) is a whole number in a commit message of `origin/main` after the merge-base AND
+  every change of the branch is in `origin/main` as content (added lines present, removed lines gone, no file only the
+  branch has). A branch without a number in its name, or with a change missing from main, still needs the yes.
+- Agent test folders (`hooks.agent_test_dirs`, new, empty by default): a recursive delete of exactly one folder matching
+  a template with `<N>` (one folder name) needs no yes. The root, a folder two levels down, masks and `..` stay blocked.
+- Tests: `tests/test_own_cleanup_676.py` (squash with other work, unmerged edits, no task number, removed line kept,
+  file only in the branch, folder template allowed and refused).
+
 ## 0.10.51
 
 - Command guard (`guard.py`): closes the gap where `git clean` deleted without `-f`. A `git clean` without `-f` (and
