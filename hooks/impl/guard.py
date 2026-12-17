@@ -25,6 +25,7 @@ from collections import Counter
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -206,8 +207,9 @@ def git_findings(args: list, allow_remote_delete: bool = False, clean_off: bool 
             found.append("git branch -D")
     elif sub == "stash" and sargs and sargs[0][0] in ("drop", "clear"):
         found.append("git stash drop/clear")
-    elif sub == "worktree" and sargs and sargs[0][0] == "remove" and force:
-        found.append("git worktree remove --force")
+    elif sub == "worktree" and sargs and sargs[0][0] == "remove":
+        # 0.10.53 (task 676): a plain remove is a finding too - a live copy is refused with or without --force
+        found.append("git worktree remove --force" if force else "git worktree remove")
     elif sub in ("filter-branch", "filter-repo"):
         found.append("git history rewrite")
     return found
@@ -424,7 +426,102 @@ def _git_folder(args, base):
     return cur
 
 
-def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None) -> list[str] | None:
+LIVE_FILE_CAP = 20000  # 0.10.53 (task 676): tracked and untracked (not ignored) files listed in one copy; more - refused
+GIT_LIVE_TIMEOUT = 30  # seconds per git call of the liveness check; a timeout is an error (fail closed)
+
+
+def _git_out(folder: str, *args: str) -> bytes | None:
+    """stdout of `git -C folder <args>` as bytes; None on any error (fail closed for the caller)."""
+    try:
+        done = subprocess.run(["git", "-C", folder, *args], capture_output=True, timeout=GIT_LIVE_TIMEOUT)
+    except Exception:
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def _main_head(folder: str) -> str | None:
+    """HEAD of the main working copy (the first entry of `git worktree list`); None on any error."""
+    listing = _git_out(folder, "worktree", "list", "--porcelain")
+    if not listing:
+        return None
+    first = listing.decode("utf-8", "replace").splitlines()[0]
+    if not first.startswith("worktree "):
+        return None
+    head = _git_out(first[len("worktree "):], "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    return head.decode("ascii", "replace").strip() if head else None
+
+
+def _nothing_to_lose(folder: str) -> bool | None:
+    """0.10.53: True when the copy holds nothing that a remove would lose: no change against HEAD, no untracked
+    (not ignored) file, and HEAD is an ancestor of origin/main (the main working copy's HEAD when there is no
+    origin/main). False - something to lose. None - unknown (a git error): the caller refuses."""
+    try:
+        diff = subprocess.run(["git", "-C", folder, "diff", "HEAD", "--quiet"], capture_output=True,
+                              timeout=GIT_LIVE_TIMEOUT)
+    except Exception:
+        return None
+    if diff.returncode == 1:
+        return False
+    if diff.returncode != 0:
+        return None
+    untracked = _git_out(folder, "ls-files", "-z", "-o", "--exclude-standard")
+    if untracked is None:
+        return None
+    if untracked:
+        return False
+    ref = "origin/main"
+    if _git_out(folder, "rev-parse", "--verify", "-q", "origin/main^{commit}") is None:
+        ref = _main_head(folder)
+        if ref is None:
+            return None
+    try:
+        ancestor = subprocess.run(["git", "-C", folder, "merge-base", "--is-ancestor", "HEAD", ref],
+                                  capture_output=True, timeout=GIT_LIVE_TIMEOUT)
+    except Exception:
+        return None
+    if ancestor.returncode == 0:
+        return True
+    return False if ancestor.returncode == 1 else None
+
+
+def worktree_live(folder: str, minutes: float, now: float | None = None) -> str | None:
+    """0.10.53 (task 676): None when a remove of the copy is allowed without a yes; otherwise the refusal text.
+    Nothing to lose (see _nothing_to_lose) - None. Otherwise the copy is live when a file of its tracked or untracked
+    (not ignored) files, as `git ls-files -c -o --exclude-standard` lists them, changed no earlier than `minutes` ago.
+    Ignored folders (.venv, build caches, output/) are not read. Any git error, unreadable file, or more than
+    LIVE_FILE_CAP listed files - refused (fail closed)."""
+    now = time.time() if now is None else now
+    limit = now - float(minutes) * 60
+    if not os.path.isdir(folder):
+        return f"the copy {folder} cannot be read (not a folder): refused"
+    nothing = _nothing_to_lose(folder)
+    if nothing is None:
+        return f"the copy {folder} cannot be checked (git error): refused"
+    if nothing:
+        return None
+    listed = _git_out(folder, "ls-files", "-z", "-c", "-o", "--exclude-standard")
+    if listed is None:
+        return f"the copy {folder} cannot be read (git ls-files failed): refused"
+    names = [n for n in os.fsdecode(listed).split("\0") if n]
+    if len(names) > LIVE_FILE_CAP:
+        return (f"the copy {folder} lists more than {LIVE_FILE_CAP} files: not checked, refused "
+                "(wait for the end of the agent's work, or the owner's yes naming this folder)")
+    for rel in names:
+        try:
+            mtime = os.stat(os.path.join(folder, rel)).st_mtime
+        except FileNotFoundError:
+            continue  # a deleted file is not a sign of work going on; the archive patch covers its change
+        except OSError as exc:
+            return f"the copy {folder} cannot be read ({exc}): refused"
+        if mtime >= limit:
+            ago = max(0, int((now - mtime) // 60))
+            return (f"the copy {folder} is live: {rel} was changed {ago} min ago (refused if changed within "
+                    f"{minutes} min). Wait for the end of the work in this copy, or ask the owner for a yes "
+                    "that names this folder")
+    return None
+
+
+def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None, reasons: list[str] | None = None) -> list[str] | None:
     """The objects the owner's yes must name for the git operations of this command. Each git stage runs in its own
     folder (the folder of the session, moved by `cd`/`pushd`/`Set-Location` before it in this command, and by `-C`).
     The names are the object and that folder: [branch, folder], [stash@{N}, folder], [folder]. [] - only branches
@@ -481,14 +578,22 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None) -> list[str] | None:
                 if sub not in ("checkout", "restore") or not all(w in RESTORE_ALL or w.startswith("-") for w in words):
                     return None
                 names.append(here)
-            elif kind == "git worktree remove --force":
+            elif kind.startswith("git worktree remove"):
                 targets = [w for w in words[1:] if not w.startswith("-")]
                 if len(targets) != 1 or targets[0][:1] in ("$", "`", "%", "~"):
                     return None
                 target = _resolve_folder(here, targets[0])
                 if target is None:
                     return None
-                if cfg is None or not archive_evidence.worktree_archived(cfg, target):
+                # 0.10.53 (task 676): a live copy needs the owner's yes naming the folder; the archive does not lift it
+                minutes = cfg.get("guard.live_copy_minutes") if cfg is not None else 30
+                why = worktree_live(target, minutes)
+                if why is not None:
+                    if reasons is not None:
+                        reasons.append(why)
+                    names.append(target)
+                elif kind == "git worktree remove --force" and (
+                        cfg is None or not archive_evidence.worktree_archived(cfg, target)):
                     names.append(target)
             else:
                 return None
@@ -971,8 +1076,13 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         git_found = [f for f in found if f.startswith(("git", GIT_REVERT))]
         if git_found:
             # Three kinds are lifted by the owner's yes naming the exact object (git_lift); the rest never is.
-            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd(), cmd, cfg)
+            live_reasons: list[str] = []
+            needs = None if len(git_found) != len(found) else git_lift(pipes, cwd or os.getcwd(), cmd, cfg,
+                                                                       reasons=live_reasons)
             if needs is None or (needs and not owner_approval.named_approved(payload, cfg, needs)):
+                if live_reasons:  # 0.10.53: the refusal names the file and its age (a live copy)
+                    return block("worktree remove refused: " + "; ".join(live_reasons) + ". The yes must name the "
+                                 "folder exactly; the archive does not lift this.")
                 return block("destructive git commands (reset --hard / rebase / force push / clean -f / stash clear) "
                              "require explicit approval: " + "; ".join(git_found) + ". Show the command and ask first. "
                              "Branch deletion, stash drop, worktree remove --force and restoring the working folder are "

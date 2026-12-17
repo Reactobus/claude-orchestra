@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.53
+
+- Worktree remove (`guard.py`, task 676): `git worktree remove` of a live copy is refused, with or without `--force`. A
+  copy with nothing to lose needs no yes: no change against HEAD, no untracked (not ignored) file, and HEAD is an
+  ancestor of `origin/main` (the main working copy's HEAD when there is no `origin/main`). Otherwise the copy is live
+  when a tracked or untracked (not ignored) file, as `git ls-files -c -o --exclude-standard` lists them, changed no
+  earlier than `guard.live_copy_minutes` ago (new key, default 30, `config.py`). Ignored folders (`.venv`, build caches,
+  `output/`) are not read. The refusal names the file and its age. The archive patch does not lift a live copy; the
+  owner's yes naming the folder does. More than 20000 listed files, a git error, or an unreadable file - refused (fail
+  closed).
+- Tests: `tests/test_live_copy_676.py` (fresh file refused, all files old allowed, `--force` with an archived patch and a
+  fresh file refused, the owner's yes lifts it, file cap, missing folder, threshold, 25000 old ignored files plus one
+  fresh ignored file pass, clean copy on a main commit with fresh files passes, commit outside main refused, git error
+  refused). `tests/test_self_cleanup.py`: a plain `git worktree remove` is now a finding; its test copies are aged.
+
 ## 0.10.52
 
 - Branch clean-up (`guard.py`): a branch squash-merged into `origin/main` counts as merged when its squash commit carries

@@ -9,8 +9,10 @@ that is not merged into origin/main is deleted without the yes only when the arc
 refused on a hash mismatch, refused for an unmerged branch with no archive.
 """
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 IMPL = Path(__file__).resolve().parent.parent / "hooks" / "impl"
@@ -94,6 +96,8 @@ def _worktree(tmp_path):
     wt = tmp_path / "wt"
     _git(repo, "worktree", "add", "-q", "-b", "feat/wt", str(wt))
     (wt / "a.txt").write_text("changed\n", encoding="utf-8")
+    old = time.time() - 3 * 3600  # 0.10.53: a copy with work is not live (no file changed for 3 h)
+    os.utime(wt / "a.txt", (old, old))
     return repo, wt
 
 
@@ -129,10 +133,12 @@ def test_worktree_with_untracked_file_is_not_archived(tmp_path):
     assert _lift(f"git worktree remove --force {wt}", repo, cfg) == [str(wt)]
 
 
-def test_worktree_remove_without_force_is_not_a_finding(tmp_path):
+def test_worktree_remove_without_force_is_a_finding_since_0_10_53(tmp_path):
+    # 0.10.53 (task 676): a plain remove goes through the live-copy check too; a not-live copy needs no yes
     repo, wt = _worktree(tmp_path)
-    assert guard.destructive_findings(f"git worktree remove {wt}") == []
+    assert guard.destructive_findings(f"git worktree remove {wt}") == ["git worktree remove"]
     assert guard.destructive_findings(f"git worktree remove --force {wt}") == ["git worktree remove --force"]
+    assert _lift(f"git worktree remove {wt}", repo, _cfg(tmp_path / "proj")) == []
 
 
 def test_unmerged_branch_delete_needs_yes(tmp_path):

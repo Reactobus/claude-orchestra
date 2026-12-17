@@ -131,6 +131,7 @@ DEFAULTS: dict[str, Any] = {
     "guard.owner_approval_minutes": 30,      # the owner's approval counts while his last prompt is not older than this (owner_approval.py)
     "guard.owner_approval_words": ["yes", "ok", "approve", "approved", "да", "ок", "вправе", "разрешаю", "одобряю", "подтверждаю"],  # whole words of the approval in the owner's prompt
     "guard.archive_dir": "output/archive",   # 0.10.44: patch files of work saved before a drop (archive_evidence.py); relative - from the project folder
+    "guard.live_copy_minutes": 30,           # 0.10.53 (task 676): `git worktree remove` of a copy with a file changed no earlier than N minutes ago is refused (guard.worktree_live); the archive does not lift it, the owner's yes naming the folder does
     "guard.deferral_check": True,            # deferral_guard.py: a task deferred without a named reason (shared file, dependency) blocks the Stop of the orchestrator; false - silent
     "guard.parallel_min": 6,                 # deferral_guard.py: the check runs only while fewer executor attempts than this are running
     "guard.deferral_words": [r"очередь дальше", r"в очеред", r"\bпотом\b", r"следующим\b", r"после того как", r"\bqueue", r"\bnext up\b", r"\bup next\b", r"\blater\b", r"\bafter\b.{0,60}\b(finish|done|merge|complete|land)"],  # regular expressions of a deferral, any letter case

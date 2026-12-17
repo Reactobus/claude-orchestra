@@ -471,7 +471,11 @@ Work saved in the project archive needs no yes (`archive_evidence.py`, folder `g
 `output/archive`, relative to the project). `git stash drop stash@{N}` is allowed when an archive file holds the same
 bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>` is allowed when an
 archive file holds the same bytes as `git diff HEAD --binary` of that folder (a clean folder needs no archive; a folder
-with untracked files is never saved by this rule). `git branch -D <branch>` of a branch not merged into origin/main is
+with untracked files is never saved by this rule). `git worktree remove` of a copy is refused with or without
+`--force` when the copy is live (0.10.53): a tracked or untracked (not ignored) file changed within
+`guard.live_copy_minutes` (default 30). A copy with nothing to lose needs no yes: no change against HEAD, no untracked
+file, and HEAD an ancestor of `origin/main`. Ignored folders are not read. The archive does not lift a live copy; the
+owner's yes naming the folder does. `git branch -D <branch>` of a branch not merged into origin/main is
 allowed when an archive file holds the same bytes as `git diff origin/main...<branch> --binary`, or when the archive holds
 `<branch with / as __>.bundle` (archive it with `git bundle create <archive>/<name>.bundle <branch>`) that `git bundle verify`
 accepts and whose tip is the branch's current tip (a branch that moved on after the bundle needs the yes again). Without a matching
