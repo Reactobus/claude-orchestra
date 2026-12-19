@@ -65,6 +65,8 @@ DEFAULTS: dict[str, Any] = {
     "hooks.own_test_forbidden": [],          # roots the registry does not accept (user models); the project sets its own paths in orchestra.json (plugin default - empty)
     "orphans.stop_check": True,              # orphan_stop.py (0.10.50): Stop of the orchestrator is blocked by an idle working copy with work and no live agent or owner-wait line on the board; false - silent
     "orphans.stop_idle_min": 360,            # orphan_stop.py: a copy with work counts as abandoned after this many minutes without movement
+    "stale_stop.check": True,                # 0.10.54: stale_stop.py - Stop of the orchestrator is blocked by a running ladder attempt whose agent has finished (or that is old with no live agent) and by an unmerged origin branch that nothing covers; false - silent
+    "stale_stop.ladder_hours": 6,            # stale_stop.py: a running ladder attempt without a live agent counts as stale after this many hours
     "artifacts.roots": [],                   # folders where the agent may record its test artifacts (artifacts.py); absolute or from the project; empty - nothing is recorded
     "artifacts.reference_check": [],         # argv that finds references to an artifact: exit 0 - none; {path} (forward slashes), {path_alt} (JSON-escaped backslashes), {name} (last part of the path, the job id); empty - nothing is removed
     "artifacts.test_roots": [],              # folders of the agent tests: a question about deleting them is blocked (artifact_question.py)

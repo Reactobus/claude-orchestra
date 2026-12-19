@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.54
+
+- Stop guard (`stale_stop.py`, new hook after `orphan_stop.py`): the orchestrator's turn cannot end over stale work that
+  nothing reports. Two blocks, once per turn: a ladder attempt with outcome running whose agent has finished (the same
+  test as after_compact.py: `ended` is set), or that started more than `stale_stop.ladder_hours` hours ago (new key,
+  default 6) with no live agent; and a branch of origin not merged into origin/main that no board line with a live agent
+  names and no `orphans-ignore.txt` line matches. The block lists the items and the three ways out (close the attempt,
+  merge or archive and delete the branch, a reason line in `orphans-ignore.txt`). Switch: `stale_stop.check` (new, true).
+  Any error - silence (fail-open).
+- Tests: `tests/test_stale_stop_762.py` (finished agent blocks, old attempt with and without a live agent, young and closed
+  attempts pass, unmerged origin branch blocks, ignore line passes, board line with a live agent passes, board line
+  without one blocks, merged branch passes). `scripts/smoke_hooks.py` has a silent case for the new hook.
+
 ## 0.10.53
 
 - Worktree remove (`guard.py`, task 676): `git worktree remove` of a live copy is refused, with or without `--force`. A
