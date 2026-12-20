@@ -478,7 +478,7 @@ with untracked files is never saved by this rule). `git worktree remove` of a co
 file, and HEAD an ancestor of `origin/main`. Ignored folders are not read. The archive does not lift a live copy; the
 owner's yes naming the folder does. `git branch -D <branch>` of a branch not merged into origin/main is
 allowed when an archive file holds the same bytes as `git diff origin/main...<branch> --binary`, or when the archive holds
-`<branch with / as __>.bundle` (archive it with `git bundle create <archive>/<name>.bundle <branch>`) that `git bundle verify`
+`<branch with / as __>.bundle` (make it with `bash scripts/branch_archive.sh <branch>`, which also verifies it; or by hand with `git bundle create <archive>/<name>.bundle <branch>`) that `git bundle verify`
 accepts and whose tip is the branch's current tip (a branch that moved on after the bundle needs the yes again). Without a matching
 archive file the owner's yes naming the object is still needed. `worktree remove --force` also deletes ignored files
 (output/, .venv), which the patch does not cover; a plain `git worktree remove` already deleted them. The archive is compared by sha256 of the whole file: one changed byte is a different patch.

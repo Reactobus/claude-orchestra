@@ -1089,7 +1089,10 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                              "lifted by the owner's yes in chat that names this exact branch, stash@{N} or folder (the owner's "
                              "prompt or the answer of a question dialog), one yes per command. No yes is needed when the work "
                              "is saved in the archive (guard.archive_dir) as the same patch: the stash or the uncommitted "
-                             "changes of the folder. Clean-up of a branch merged into origin/main needs no yes (a squash "
+                             "changes of the folder. A branch not merged into origin/main needs no yes when the archive "
+                             "holds its verified bundle at the current tip: run `bash scripts/branch_archive.sh <branch>` "
+                             "of the orchestra-kit plugin first (0.10.55). "
+                             "Clean-up of a branch merged into origin/main needs no yes (a squash "
                              "merge is recognised by the file contents; the check uses the local origin/main, so run "
                              "`git fetch` first if the merge is recent).")
             lifted = lifted or bool(needs)

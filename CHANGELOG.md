@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.55
+
+- Tooling: `scripts/branch_archive.sh <branch>` saves a local branch as `<guard.archive_dir>/<branch with / as __>.bundle`
+  (default `output/archive`), checks it with `git bundle verify` and that its tip is the branch's tip, and keeps an older
+  bundle of the same branch under a new `.bundle.old` name. After it, `git branch -D <branch>` needs no yes while the
+  branch stays at that tip (the 0.10.48 rule, unchanged). The block message for a branch not merged into origin/main now
+  names this script. Tests: `tests/test_branch_archive_script.py`.
+
 ## 0.10.54
 
 - Stop guard (`stale_stop.py`, new hook after `orphan_stop.py`): the orchestrator's turn cannot end over stale work that
