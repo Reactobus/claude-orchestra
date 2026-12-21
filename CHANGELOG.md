@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.57
+
+- Guard: a reboot or shutdown of a listed host over ssh can be lifted by the owner. A host in the new key
+  `guard.reboot_hosts` (address or `user@address`, default empty) gets `ssh <host> "shutdown /r ..."`, `Restart-Computer`
+  or `Stop-Computer` when the owner's yes in chat names that host; one yes lifts one command (`guard.py`,
+  `remote_reboot_host`). The refusal for a listed host without such a yes names the address it needs. Local shutdowns,
+  hosts outside the list, a second command in the same line and disk operations keep the hard refusal.
+- Tests: `tests/test_reboot_hosts_841.py` (listed host with and without a yes, a yes naming another host, a yes without
+  the host in the list, local shutdown, a second command, a remote disk operation, one yes spent by one command).
+
 ## 0.10.56
 
 - Ladder: an agent that ended its turn while one of its own background commands is still running is not finished. The

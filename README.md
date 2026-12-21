@@ -468,6 +468,11 @@ questions file is no evidence. Parent folders, `.`, `..`, `~`, masks, variables 
 the evidence the marker does nothing (`guard.owner_approved_bypass` is the switch, false by default). Hard denials
 (git rewrite, prod, secret folders) are never lifted. `owner_approval.py` holds the check.
 
+A reboot or shutdown of a host over ssh is refused like the other disk and reboot commands, except for a host listed in
+`guard.reboot_hosts` (0.10.57; address or `user@address`, default empty): one command `ssh <host> "shutdown /r ..."` (or
+`Restart-Computer`, `Stop-Computer`) to that listed host is lifted by the owner's yes in chat that names the address.
+A local shutdown, a host outside the list, a second command in the same line and disk operations stay refused.
+
 Work saved in the project archive needs no yes (`archive_evidence.py`, folder `guard.archive_dir`, default
 `output/archive`, relative to the project). `git stash drop stash@{N}` is allowed when an archive file holds the same
 bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>` is allowed when an

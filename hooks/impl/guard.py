@@ -700,6 +700,30 @@ def destructive_findings(cmd: str, allow_remote_delete: bool = False) -> list[st
     return list(dict.fromkeys(found))
 
 
+# 0.10.57 (task 841): one reboot or shutdown of a host the owner listed in guard.reboot_hosts, sent as a single ssh
+# command with the remote text in quotes. Anything else around it (a second command, a pipe, a redirection, an
+# unquoted or unlisted host) does not match and keeps the old refusal.
+DISK_MSG = "disk operation or machine reboot"
+REBOOT_SSH = re.compile(r"^\s*ssh(?:\.exe)?\s+(?:-[a-zA-Z]\s+\S+\s+)*(?:[\w.-]+@)?(?P<host>[A-Za-z0-9.-]+)\s+"
+                        r"(?:\"(?P<r1>[^\"`$;&|<>]*)\"|'(?P<r2>[^'`$;&|<>]*)')\s*$", re.I)
+REBOOT_REMOTE = re.compile(r"^(?:shutdown(?:\.exe)?(?:\s+(?:[/-](?:r|s|fw|f)|[/-]t\s+\d+|\d+))+|"
+                           r"(?:Restart|Stop)-Computer(?:\s+-Force)?)\s*$", re.I)
+
+
+def remote_reboot_host(cmd: str, cfg) -> str | None:
+    """The host of `ssh <host> "shutdown /r ..."` (or Restart-Computer / Stop-Computer) when that host is in
+    guard.reboot_hosts (addresses, or user@address); else None."""
+    m = REBOOT_SSH.match(cmd or "")
+    if not m:
+        return None
+    remote = m.group("r1") if m.group("r1") is not None else m.group("r2")
+    if not REBOOT_REMOTE.match(remote.strip()):
+        return None
+    host = m.group("host").lower()
+    listed = {str(h).strip().lower().rsplit("@", 1)[-1] for h in (cfg.get("guard.reboot_hosts") or []) if str(h).strip()}
+    return host if host in listed else None
+
+
 # cat > file <<'EOF' ... EOF (and tee): the heredoc body is written to a file, not executed - its text is not checked
 HEREDOC_TO_FILE = re.compile(r"(?:^|[;&(]\s*)(?:cat\b|tee\b)[^\n|]*<<-?\s*(['\"]?)(\w+)\1[^\n|]*\n"
                              r".*?^[ \t]*\2[ \t]*$", re.M | re.S)
@@ -1072,6 +1096,15 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                          "Name the exact change in chat and ask the owner.")
         lifted = True
     found = destructive_findings(cmd, bool(cfg.get("guard.allow_remote_branch_delete")))
+    # 0.10.57 (task 841): a reboot of a host listed in guard.reboot_hosts needs the owner's yes naming that host
+    reboot_host = remote_reboot_host(cmd, cfg) if found else None
+    if reboot_host and all(f == DISK_MSG or f.startswith("on remote host: ") for f in found):
+        if not owner_approval.named_approved(payload, cfg, [reboot_host]):
+            return block("reboot or shutdown of the listed host " + reboot_host + " needs the owner's yes in chat that "
+                         "names the address " + reboot_host + " (for example 'yes, reboot " + reboot_host + "'). One "
+                         "yes lifts one command. Other reboots, disks and hosts not in guard.reboot_hosts are refused.")
+        lifted = True
+        found = []
     if found:
         git_found = [f for f in found if f.startswith(("git", GIT_REVERT))]
         if git_found:
