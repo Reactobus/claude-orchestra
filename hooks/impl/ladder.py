@@ -362,6 +362,45 @@ def parse_transcript(path):
     return agg
 
 
+BG_LAUNCH_RE = re.compile(r"Command running in background with ID: (\w+)")
+BG_DONE_RE = re.compile(r"<task-id>(\w+)</task-id>")
+
+
+def live_background(path):
+    """Ids of the background commands of the agent that have no completion notice in its transcript (0.10.56).
+    A launch is the tool_result "Command running in background with ID: <id>"; the completion comes later as a user
+    message with "<task-id><id></task-id>" (task-notification). A non-empty set: the agent is waiting on its own
+    background work, its turn has not really ended, the attempt is not finished."""
+    if path is None:
+        return set()
+    launched, done = set(), set()
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if "background" not in line and "task-id" not in line:
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("type") != "user":
+            continue
+        content = (r.get("message") or {}).get("content")
+        texts = [content] if isinstance(content, str) else []
+        for b in content if isinstance(content, list) else []:
+            if isinstance(b, dict):
+                texts.append(_text_of(b) if b.get("type") == "tool_result" else str(b.get("text", "")))
+                if b.get("type") == "tool_result":
+                    launched.update(BG_LAUNCH_RE.findall(_text_of(b)))
+        for text in texts:
+            done.update(BG_DONE_RE.findall(text))
+    return launched - done
+
+
+def agent_finished(agent_id):
+    """The agent ended its turn (meta finished) and has no live background command (0.10.56)."""
+    t, meta = read_meta(agent_id)
+    return bool(meta and meta.get("finished") and not live_background(t))
+
+
 def collect_one(rec):
     """Recompute auto and (if empty) started/ended from the transcript. Returns True if the transcript was found."""
     t, meta = read_meta(rec.get("attempt"))
@@ -374,7 +413,9 @@ def collect_one(rec):
     rec["auto"] = auto
     if first:
         rec["started"] = first  # the time from the transcript is more precise than the attempt record time
-    if meta and meta.get("finished") and last:
+    if meta and meta.get("finished") and live_background(t):
+        rec["ended"] = None  # waiting on its own background work: not ended (0.10.56)
+    elif meta and meta.get("finished") and last:
         rec["ended"] = last
     return True
 
@@ -1188,8 +1229,8 @@ def hook_stop(data):
         if aid in blocked:
             continue
         t, meta = read_meta(aid)
-        if not meta or not meta.get("finished"):
-            continue
+        if not meta or not meta.get("finished") or live_background(t):
+            continue  # not finished, or waiting on its own background work (0.10.56)
         row = _board_row(aid)
         if row is not None and BOARD_DONE_RE.search(row):
             cands.append(r)

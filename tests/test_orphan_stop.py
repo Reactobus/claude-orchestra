@@ -152,3 +152,34 @@ def test_stop_block_is_fail_open_without_transcript(monkeypatch):
     import io
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"not json")))
     orphan_stop.main()
+
+
+def _bg_agent(tmp_path, monkeypatch, attempt, notified):
+    """A ladder attempt whose agent ended its turn (meta finished) with a background command (0.10.56)."""
+    import json
+    import ladder as _ladder
+    sub = tmp_path / "projects" / "proj" / "sess" / "subagents"
+    sub.mkdir(parents=True)
+    rows = [
+        {"type": "user", "timestamp": "2026-12-21T10:00:00.000Z", "message": {"role": "user", "content": "task"}},
+        {"type": "user", "timestamp": "2026-12-21T10:00:02.000Z",
+         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+                                                  "content": f"Command running in background with ID: bg{attempt}x."}]}},
+    ]
+    if notified:
+        rows.append({"type": "user", "timestamp": "2026-12-21T10:05:00.000Z",
+                     "message": {"role": "user", "content": f"<task-notification><task-id>bg{attempt}x</task-id></task-notification>"}})
+    (sub / f"agent-{attempt}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    (sub / f"agent-{attempt}.meta.json").write_text(json.dumps({"finished": True}), encoding="utf-8")
+    monkeypatch.setattr(_ladder, "PROJECTS", tmp_path / "projects")
+    monkeypatch.setattr(_ladder, "_load_all", lambda: [{"attempt": attempt, "outcome": "running"}])
+
+
+def test_agent_waiting_on_background_is_live(tmp_path, monkeypatch):
+    _bg_agent(tmp_path, monkeypatch, "a1b2c3d4e5f60718", notified=False)
+    assert orphan_stop.live_agent_ids() == {"a1b2c3d4e5f60718"}
+
+
+def test_agent_with_notified_background_is_not_live(tmp_path, monkeypatch):
+    _bg_agent(tmp_path, monkeypatch, "a1b2c3d4e5f60718", notified=True)
+    assert orphan_stop.live_agent_ids() == set()

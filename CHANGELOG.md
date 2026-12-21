@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.56
+
+- Ladder: an agent that ended its turn while one of its own background commands is still running is not finished. The
+  sign comes from the agent transcript: a tool_result "Command running in background with ID: <id>" with no later
+  task-notification carrying the same `<task-id>`. While such a command is live, `collect_one` leaves `ended` empty, the
+  ladder Stop check skips the attempt, and `deferral_guard.py` and `orphan_stop.py` count the agent as working. Before,
+  `stale_stop.py` asked to close the attempt of an agent that was only waiting for its own run.
+- Tests: `tests/test_ladder_hook.py`, `tests/test_orphan_stop.py`, `tests/test_deferral_guard.py` (waiting on background
+  work - not finished; background notified - finished; no background - as before).
+
 ## 0.10.55
 
 - Tooling: `scripts/branch_archive.sh <branch>` saves a local branch as `<guard.archive_dir>/<branch with / as __>.bundle`

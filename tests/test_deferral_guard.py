@@ -88,3 +88,29 @@ def test_switch_off_passes(project, orch):
 
 def test_fenced_code_is_skipped(project, orch):
     assert run_hook('```\nnext queue: task 101\n```', project) is None
+
+
+def test_running_attempts_counts_agent_waiting_on_background(tmp_path, monkeypatch):
+    """Agent ended its turn but waits on its own background command: still a running attempt (0.10.56)."""
+    import importlib.util
+    import json
+    impl = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hooks', 'impl')
+    monkeypatch.syspath_prepend(impl)
+    spec = importlib.util.spec_from_file_location('deferral_guard_t', os.path.join(impl, 'deferral_guard.py'))
+    dg = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dg)
+    import ladder as _ladder
+    sub = tmp_path / 'projects' / 'proj' / 'sess' / 'subagents'
+    sub.mkdir(parents=True)
+    launch = {'type': 'user', 'timestamp': '2026-12-21T10:00:00.000Z',
+              'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': 't1',
+                                                       'content': 'Command running in background with ID: bgw1.'}]}}
+    notice = {'type': 'user', 'message': {'role': 'user',
+              'content': '<task-notification><task-id>bgw1</task-id></task-notification>'}}
+    (sub / 'agent-a9.jsonl').write_text(json.dumps(launch) + '\n', encoding='utf-8')
+    (sub / 'agent-a9.meta.json').write_text(json.dumps({'finished': True}), encoding='utf-8')
+    monkeypatch.setattr(_ladder, 'PROJECTS', tmp_path / 'projects')
+    monkeypatch.setattr(_ladder, '_load_all', lambda: [{'attempt': 'a9', 'outcome': 'running'}])
+    assert dg.running_attempts() == 1
+    (sub / 'agent-a9.jsonl').write_text(json.dumps(launch) + '\n' + json.dumps(notice) + '\n', encoding='utf-8')
+    assert dg.running_attempts() == 0

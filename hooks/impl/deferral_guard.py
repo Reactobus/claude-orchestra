@@ -87,8 +87,7 @@ def running_attempts() -> int:
     for row in _ladder._load_all():
         if row.get("outcome") != "running":
             continue
-        _, meta = _ladder.read_meta(row.get("attempt"))
-        if not (meta and meta.get("finished")):
+        if not _ladder.agent_finished(row.get("attempt")):  # also while it waits on its background work (0.10.56)
             count += 1
     return count
 

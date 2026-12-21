@@ -133,6 +133,63 @@ def test_collect_fills_auto_and_times(env):
     assert rec["ended"] == "2026-12-02T10:00:11.000Z"
 
 
+def _write_bg_transcript(tmp, agent_id, notified):
+    """The agent ends its turn with a background command of its own; the completion notice is there or not."""
+    sub = tmp / "projects" / "proj" / "sess" / "subagents"
+    sub.mkdir(parents=True, exist_ok=True)
+    rows = [
+        {"type": "user", "timestamp": "2026-12-21T10:00:00.000Z", "message": {"role": "user", "content": "task"}},
+        {"type": "assistant", "timestamp": "2026-12-21T10:00:01.000Z",
+         "message": {"id": "m1", "content": [{"type": "tool_use", "id": "t1", "name": "Bash"}],
+                     "usage": {"input_tokens": 2, "cache_creation_input_tokens": 0,
+                               "cache_read_input_tokens": 0, "output_tokens": 5,
+                               "output_tokens_details": {"thinking_tokens": 0}}}},
+        {"type": "user", "timestamp": "2026-12-21T10:00:02.000Z",
+         "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1",
+                                                  "content": "Command running in background with ID: bg700x. Output is being written to: x.output."}]}},
+        {"type": "assistant", "timestamp": "2026-12-21T10:00:03.000Z",
+         "message": {"id": "m2", "content": [{"type": "text", "text": "cargo test queued, waiting for the notice (task bg700x)."}],
+                     "usage": {"input_tokens": 2, "cache_creation_input_tokens": 0,
+                               "cache_read_input_tokens": 0, "output_tokens": 5,
+                               "output_tokens_details": {"thinking_tokens": 0}}}},
+    ]
+    if notified:
+        rows.append({"type": "user", "timestamp": "2026-12-21T10:05:00.000Z",
+                     "message": {"role": "user", "content": "[SYSTEM NOTIFICATION - NOT USER INPUT]\n<task-notification>\n<task-id>bg700x</task-id>\n<status>completed</status>\n</task-notification>"}})
+    path = sub / f"agent-{agent_id}.jsonl"
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    meta = {"model": "haiku", "effort": "medium", "description": "test", "finished": True}
+    (sub / f"agent-{agent_id}.meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_collect_no_ended_while_agent_waits_on_background(env):
+    # the agent ended its turn, its background command has no completion notice: the attempt is not ended
+    t = _write_bg_transcript(env, AGENT, notified=False)
+    assert ladder.live_background(t) == {"bg700x"}
+    assert ladder.agent_finished(AGENT) is False
+    rec = ladder.new_record(AGENT, "700", "hooks", 1, "haiku", "medium")
+    assert ladder.collect_one(rec) is True
+    assert rec["ended"] is None
+
+
+def test_collect_ended_when_background_is_notified(env):
+    # the same agent after the completion notice: ended, as an agent without background work
+    t = _write_bg_transcript(env, AGENT, notified=True)
+    assert ladder.live_background(t) == set()
+    assert ladder.agent_finished(AGENT) is True
+    rec = ladder.new_record(AGENT, "700", "hooks", 1, "haiku", "medium")
+    assert ladder.collect_one(rec) is True
+    assert rec["ended"] == "2026-12-21T10:05:00.000Z"
+
+
+def test_collect_ended_without_background_is_unchanged(env):
+    # the agent without any background command: ended from its last line, as before 0.10.56
+    _write_transcript(env, AGENT)
+    assert ladder.live_background(ladder.read_meta(AGENT)[0]) == set()
+    assert ladder.agent_finished(AGENT) is True
+
+
 # ---------- PreToolUse[Agent] ----------
 
 def test_pre_denies_without_ladder_line(env, capsys):
