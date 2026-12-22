@@ -388,6 +388,42 @@ Replace all curly quotes with straight quotes in output text.
 
 ---
 
+## UI LABELS
+
+Applies to every text a user sees on a page or in a program: button and menu labels, tooltips (title, aria-label, placeholder, data-tip), dialog text, and both the EN and RU strings. Such text is never written as a sentence from an AI draft; it is checked here before it is saved, and every new label passes this check in both languages.
+
+### Rules
+
+1. **A button or menu item names an action or a thing, never an adverb.** Use a verb (action) or a noun (object or mode). Never an adverb or a sentence fragment that only makes sense with the sentence around it.
+   - Action (verb): "Remove", "Show rings", "Fit view", "Undo".
+   - Object or mode (noun): "See-through selection", "X-ray selection", "Overhang gradient", "Layer preview".
+   - Banned as a standalone label: "Through", "Here", "Inside", "Around", "Together", "Also", "Nearby", "Right away"; and in Russian the matching adverbs ("Насквозь", "Поверх", "Вплотную", "Тут", "Вокруг", "Ещё", "Рядом", "Сразу", "Вместе").
+2. **A tooltip (title) says what happens on click and the key.** Form: "<What happens> (<Key>)". For a toggle, say what Off and On do, and nothing more.
+   - Good: "See-through selection (Alt+Z). Off: a box picks only the supports in view. On: it also picks the supports behind the model."
+   - Bad: a label "Through" with a tooltip that only repeats the label.
+3. **No internal words in visible text.** Words of the code (flag, state, handler, payload, store, endpoint, fallback, prop, route, id) do not appear in a label or tooltip. Write the user's word for the thing.
+4. **Label length.** A button label is 1 to 3 words. A longer explanation goes into the tooltip.
+5. **EN and RU are both checked.** The Russian label is a noun or an imperative verb of the same kind as the English one. A Russian word that is a calque of an English adverb fails the same test as the English one.
+6. **Icons.** A symbol replaces a label only when it is common in the program (e.g. the magnifier, the fit icon) and the tooltip still names the action.
+
+### Examples
+
+| Bad (adverb or fragment) | Good (action or object) | Why |
+|---|---|---|
+| "Through" / "Насквозь" | "See-through selection" / "Сквозное выделение" | the first is an adverb; the second is an object name |
+| "Here" / "Тут" | "Add support here" / "Добавить опору здесь" | the label alone is a fragment; the action is named |
+| "Around" / "Вокруг" | "Orbit view" / "Орбита" | a verb or object, not a direction word |
+| "Fit" + tip "Fit" | "Fit view" + tip "Fit everything in view (Alt+H)" | the tip says what happens and the key |
+| "Also" / "Ещё" | "Duplicate" / "Дублировать" | an action names what the program does |
+
+### Check before saving a label
+
+- [ ] Label is a verb (action) or noun (object or mode), not an adverb or fragment, in EN and RU.
+- [ ] Tooltip says what happens on click and the key; a toggle says what Off and On do.
+- [ ] No code word (state, flag, handler, id) in visible text.
+- [ ] Same thing has the same name on every screen.
+- [ ] Russian is a natural Russian phrase, not a word-for-word calque.
+
 ## Process
 
 1. Read the input text carefully
