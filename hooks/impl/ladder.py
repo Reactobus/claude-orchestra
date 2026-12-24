@@ -54,6 +54,9 @@ _CFG = _config.load()
 ROOT = Path(os.environ.get("LADDER_ROOT") or _CFG.project_dir)
 LADDER_DIR = Path(os.environ.get("LADDER_DIR") or _CFG.path("paths.ladder_dir"))
 PROJECTS = Path(os.environ.get("LADDER_PROJECTS") or Path.home() / ".claude" / "projects")
+# 0.10.58 (task 807): more transcript roots, e.g. the projects folder of a second account (its own config folder);
+# the key ladder.transcript_dirs, empty by default. Searched after PROJECTS.
+EXTRA_PROJECTS = [Path(os.path.expanduser(str(p))) for p in _CFG.get("ladder.transcript_dirs") if str(p).strip()]
 STATE_DIR = Path(os.environ.get("LADDER_STATE") or _CFG.path("paths.state_dir"))
 BOARD = Path(os.environ.get("LADDER_BOARD") or _CFG.path("paths.board"))
 # Live data (changes on every agent start and every orchestrator turn) - outside git, like board.md.
@@ -259,12 +262,15 @@ def find_record(attempt):
 # ---------- agent transcript ----------
 
 def find_transcript(agent_id):
-    if not PROJECTS.is_dir() or not agent_id:
+    if not agent_id:
         return None
     name = f"agent-{agent_id}.jsonl"
-    for pat in (f"*/*/subagents/{name}", f"*/subagents/{name}"):
-        for p in PROJECTS.glob(pat):
-            return p
+    for root in [PROJECTS, *EXTRA_PROJECTS]:
+        if not root.is_dir():
+            continue
+        for pat in (f"*/*/subagents/{name}", f"*/subagents/{name}"):
+            for p in root.glob(pat):
+                return p
     return None
 
 
@@ -362,7 +368,9 @@ def parse_transcript(path):
     return agg
 
 
-BG_LAUNCH_RE = re.compile(r"Command running in background with ID: (\w+)")
+# A background launch: "Command running in background with ID: <id>", or a foreground command that outlived its timeout and
+# was moved to the background: "... was moved to the background (ID: <id>)" (0.10.58, task 807).
+BG_LAUNCH_RE = re.compile(r"(?:running in background with ID: |moved to the background \(ID: )(\w+)")
 BG_DONE_RE = re.compile(r"<task-id>(\w+)</task-id>")
 
 

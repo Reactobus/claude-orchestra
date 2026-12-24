@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.58
+
+- Ladder and stallwake: a foreground command that outlived its timeout and was moved to the background ("Command did
+  not complete within its 120s timeout and was moved to the background (ID: <id>)") counts as a live background command,
+  as a launch with "Command running in background with ID" does (`ladder.py` `BG_LAUNCH_RE`, `stallwake.py`
+  `BG_START_RE`). Before, such an agent that ended its turn while the command ran was taken as finished, and
+  `stale_stop.py` asked to close its attempt. The sign still needs the completion notice with the same `<task-id>`.
+- Ladder: `ladder.transcript_dirs` (list, default empty) gives extra projects folders whose agent transcripts the
+  collector searches after `~/.claude/projects`, e.g. the projects folder of a second account. The folder names are not
+  in the code; the key lives in `.claude/orchestra.json`.
+- Tests: `tests/test_waiting_agent_807.py` (both launch texts with and without the completion notice, the stallwake
+  count, the extra root after and before the default one, a missing extra root, the default value of the key).
+
 ## 0.10.57
 
 - Guard: a reboot or shutdown of a listed host over ssh can be lifted by the owner. A host in the new key

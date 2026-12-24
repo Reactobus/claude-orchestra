@@ -265,7 +265,8 @@ Key groups:
 - `paths.*`: state dir (default `output/orchestrator`), board file, tasks dir and registry, errors dir, ladder dir,
   guidance file for the evidence protocol.
 - `ladder.*`: task classes file, minimum step per class (`ladder.min_level`), starting step per class
-  (`ladder.class_start`), agent types the ladder hook skips (`ladder.exempt_agent_types`), the task-number pattern that
+  (`ladder.class_start`), extra transcript folders for the collector (`ladder.transcript_dirs`, since 0.10.58: a second
+  account's `projects` folder, empty by default), agent types the ladder hook skips (`ladder.exempt_agent_types`), the task-number pattern that
   makes an exempt type checked again (`ladder.task_ref_regex`, since 0.10.47), the `LADDER:` line format,
   context warning threshold, `ladder.ask_on_user_order` (default `true`, since 0.10.46 it no longer decides a launch:
   an explicit order of the owner - a message that names the model and the task number, or the last message that names

@@ -45,7 +45,7 @@ ALERTS = limitwake.ALERTS
 SAFE_TEXT_RE = re.compile(r"[^A-Za-z0-9 ._,:()\-]")
 VM_TIMEOUT_S = 20
 JOB_RE = re.compile(r"^JOB ws=(\S+) pid=(\d+) age_min=(-?\d+) log_idle_min=(-?\d+)\s*$", re.M)
-BG_START_RE = re.compile(r"Command running in background with ID: ([A-Za-z0-9_-]+)")
+BG_START_RE = re.compile(r"(?:running in background with ID: |moved to the background \(ID: )([A-Za-z0-9_-]+)")  # 0.10.58: + moved on timeout
 TASK_ID_RE = re.compile(r"<task-id>([A-Za-z0-9_-]+)</task-id>")
 TOOL_USE_ID_RE = re.compile(r"<tool-use-id>([A-Za-z0-9_]+)</tool-use-id>")
 

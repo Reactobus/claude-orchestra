@@ -42,7 +42,8 @@ DEFAULTS: dict[str, Any] = {
     "ladder.class_start": {},                # {"class": starting step}; a higher step needs prev=<escalated attempt> or LADDER-OVERRIDE
     "ladder.exempt_agent_types": ["Explore", "Plan", "claude-code-guide", "statusline-setup", "web-fetch"],  # built-in helpers the ladder hook does not check; a project list replaces it
     "ladder.task_ref_regex": r"(?i)\b(task|задача|задачи)\s*[:#]?\s*\d{2,}",  # a prompt that names a task number is checked even for an exempt type (0.10.47)
-    "ladder.enforce": False,                 # refuse background executors without a valid LADDER line (hook-pre); False - only the accounting
+    "ladder.transcript_dirs": [],            # 0.10.58 (task 807): extra projects folders of other accounts (e.g. a second config folder's projects); the collector searches them after ~/.claude/projects; empty - only the default
+    "ladder.enforce": False,                # refuse background executors without a valid LADDER line (hook-pre); False - only the accounting
     "ladder.context_warn_tokens": 300000,    # agent context peak above which report writes "context bloated"
     "ladder.ask_on_user_order": True,        # the owner named the model in their last message and the ladder refuses it: ask (not a silent deny)
     "ladder.accept_checks": True,            # close --outcome accepted needs --check "<requirement> => <evidence>": one per owner request of the task (ladder.py)
