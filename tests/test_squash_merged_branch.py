@@ -197,3 +197,96 @@ def test_squash_reverted_later_on_main_stays_merged(tmp_path):
     _git(repo, "checkout", "-q", "sq")
     assert guard._squash_merged("sq", str(repo)) is False
     assert guard._merged_into_origin("sq", str(repo)) is True
+
+
+def test_squash_with_checklist_on_branch_is_merged(tmp_path):
+    """0.10.59 (task 676): the branch also holds the agent's journal (Tasks/). The squash commit on main has only the
+    code, so the journal file is not in main: it must not block the squash check."""
+    repo = _repo(tmp_path)
+    (repo / "Tasks" / "676").mkdir(parents=True)
+    (repo / "Tasks" / "676" / "CHECKLIST.md").write_text("journal\n", encoding="utf-8")
+    _git(repo, "add", "Tasks/676/CHECKLIST.md")
+    _git(repo, "commit", "-q", "-m", "journal only")
+    assert guard._squash_merged("sq", str(repo)) is True
+    assert guard._merged_into_origin("sq", str(repo)) is True
+    cfg = _cfg(tmp_path)
+    assert guard.check("git branch -D sq", cfg, str(repo), None)[0] is True
+
+
+def test_squash_after_conflict_resolution_with_checklist_is_merged(tmp_path):
+    """0.10.59 (task 676): main moved on and the squash commit holds the branch's line plus main's other line (a
+    resolved conflict): the files differ, so the task number and the content check must carry it. The branch has a
+    journal file too."""
+    repo = _repo(tmp_path)
+    _git(repo, "branch", "-m", "sq", "feat/676-conflict")
+    (repo / "Tasks" / "676").mkdir(parents=True)
+    (repo / "Tasks" / "676" / "CHECKLIST.md").write_text("journal\n", encoding="utf-8")
+    _git(repo, "add", "Tasks/676/CHECKLIST.md")
+    _git(repo, "commit", "-q", "-m", "journal only")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "a.txt").write_text("2\nmain line\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "squash 676 with main's other work")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "feat/676-conflict")
+    assert guard._squash_merged("feat/676-conflict", str(repo)) is False
+    assert guard._merged_into_origin("feat/676-conflict", str(repo)) is True
+
+
+def test_unmerged_code_is_not_merged_even_with_checklist_and_task_number(tmp_path):
+    """0.10.59 (task 676): a journal file does not lift the ban: code the main does not have is still refused."""
+    repo = _repo(tmp_path)
+    _git(repo, "branch", "-m", "sq", "feat/676-unsquashed")
+    (repo / "Tasks" / "676").mkdir(parents=True)
+    (repo / "Tasks" / "676" / "CHECKLIST.md").write_text("journal\n", encoding="utf-8")
+    (repo / "d.txt").write_text("d\n", encoding="utf-8")
+    _git(repo, "add", "Tasks/676/CHECKLIST.md", "d.txt")
+    _git(repo, "commit", "-q", "-m", "676 unsquashed code")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "676 squash of something else")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "feat/676-unsquashed")
+    assert guard._merged_into_origin("feat/676-unsquashed", str(repo)) is False
+    cfg = _cfg(tmp_path)
+    assert guard.check("git branch -D feat/676-unsquashed", cfg, str(repo), None)[0] is False
+
+
+def _journal_only_branch(tmp_path, main_has_same_file: bool):
+    """0.10.59 (task 676, review): branch feat/803-doc changes only Tasks/803/CHECKLIST.md (no code). origin/main has
+    that file with the same content when main_has_same_file, otherwise it does not have it."""
+    repo = tmp_path / "work"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("1\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "checkout", "-q", "-b", "feat/803-doc")
+    (repo / "Tasks" / "803").mkdir(parents=True)
+    (repo / "Tasks" / "803" / "CHECKLIST.md").write_text("journal 803\n", encoding="utf-8")
+    _git(repo, "add", "Tasks/803/CHECKLIST.md")
+    _git(repo, "commit", "-q", "-m", "803 journal")
+    _git(repo, "checkout", "-q", "main")
+    if main_has_same_file:
+        (repo / "Tasks" / "803").mkdir(parents=True)
+        (repo / "Tasks" / "803" / "CHECKLIST.md").write_text("journal 803\n", encoding="utf-8")
+        _git(repo, "add", "Tasks/803/CHECKLIST.md")
+        _git(repo, "commit", "-q", "-m", "803 journal on main")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "feat/803-doc")
+    return repo
+
+
+def test_journal_only_branch_not_in_main_is_blocked(tmp_path):
+    """0.10.59 review (task 676): a branch with only a journal file (no code) is not merged while main lacks that file:
+    deleting it would lose the journal. The ban stays."""
+    repo = _journal_only_branch(tmp_path, main_has_same_file=False)
+    assert guard._merged_into_origin("feat/803-doc", str(repo)) is False
+    cfg = _cfg(tmp_path)
+    assert guard.check("git branch -D feat/803-doc", cfg, str(repo), None)[0] is False
+
+
+def test_journal_only_branch_with_same_file_on_main_is_allowed(tmp_path):
+    """0.10.59 review (task 676): the same journal file is in origin/main with the same content: merged, no yes."""
+    repo = _journal_only_branch(tmp_path, main_has_same_file=True)
+    assert guard._merged_into_origin("feat/803-doc", str(repo)) is True
+    cfg = _cfg(tmp_path)
+    assert guard.check("git branch -D feat/803-doc", cfg, str(repo), None) == (True, "")

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.59
+
+- Guard (task 676): a branch squash-merged into origin/main is deleted with `git branch -D` without a yes also when
+  the branch holds the agent's journal (`Tasks/`, `output/`, e.g. a CHECKLIST) or a conflict was resolved in the squash
+  commit. The squash checks (`_squash_merged`, `_squash_patch_merged`, `_content_in_main`) read only the code paths:
+  `Tasks/` and `output/` are excluded (`CODE_PATHS` in `guard.py`). Code that origin/main does not have still blocks.
+- Guard (task 676): `git worktree remove` of a copy whose branch is squash-merged into origin/main is not refused as
+  "live" because of a fresh journal file: the copy counts as nothing to lose when it has no uncommitted or untracked
+  code (`Tasks/`, `output/` do not count) and its branch is merged by the same rules. A copy with fresh uncommitted
+  code is still refused.
+
 ## 0.10.58
 
 - Ladder and stallwake: a foreground command that outlived its timeout and was moved to the background ("Command did

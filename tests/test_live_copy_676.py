@@ -195,3 +195,42 @@ def test_git_error_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "_git_out", lambda folder, *args: None)
     why = guard.worktree_live(str(wt), 30)
     assert why is not None and "refused" in why
+
+
+def _squashed_copy(tmp_path):
+    """0.10.59 (task 676): branch feat/676-sq in copy wt has a code commit and a journal commit (Tasks/); main took
+    only the code as one squash commit, and origin/main points at it. The copy's HEAD is not an ancestor of main."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("one\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "init")
+    wt = tmp_path / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feat/676-sq", str(wt))
+    (wt / "a.txt").write_text("two\n", encoding="utf-8")
+    _git(wt, "commit", "-q", "-am", "676 code")
+    (wt / "Tasks" / "676").mkdir(parents=True)
+    (wt / "Tasks" / "676" / "CHECKLIST.md").write_text("journal\n", encoding="utf-8")
+    _git(wt, "add", "-A")
+    _git(wt, "commit", "-q", "-m", "676 journal")
+    (repo / "a.txt").write_text("two\n", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "squash 676")
+    _origin_main(repo)
+    return repo, wt
+
+
+def test_squash_merged_copy_with_fresh_journal_is_removable(tmp_path):
+    repo, wt = _squashed_copy(tmp_path)
+    _age(wt / "Tasks" / "676" / "CHECKLIST.md", time.time())  # the agent has just written its journal
+    assert guard.worktree_live(str(wt), 30) is None
+    assert guard.check(f"git worktree remove {wt}", _cfg(tmp_path / "proj"), cwd=str(repo)) == (True, "")
+
+
+def test_squash_merged_copy_with_fresh_uncommitted_code_is_refused(tmp_path):
+    repo, wt = _squashed_copy(tmp_path)
+    (wt / "a.txt").write_text("not saved\n", encoding="utf-8")
+    _age(wt / "a.txt", time.time())
+    _age(wt / "Tasks" / "676" / "CHECKLIST.md", HOUR_AGO)  # the journal is old: only the code is the fresh change
+    why = guard.worktree_live(str(wt), 30)
+    assert why is not None and "a.txt" in why

@@ -221,17 +221,12 @@ RESTORE_ALL = (".", "./", "--")
 GIT_REVERT = "revert of all uncommitted changes"  # git_findings text for checkout/restore of `.`
 
 
-def _squash_merged(branch: str, cwd: str) -> bool:
-    """True when the branch's changes are in origin/main as content (a squash merge): for each file the branch changed
-    against its merge-base with origin/main, the file in origin/main equals the file at the branch's end (a file the
-    branch deleted must be absent there too). No changed files - True. Any error - False (fail closed)."""
-    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"],
-                          capture_output=True, text=True, timeout=10)
-    if base.returncode != 0 or not base.stdout.strip():
-        return False
-    # -z: names come raw (no C-quoting); --no-renames: a renamed-away file is listed too; literal pathspecs: no globs
-    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base.stdout.strip(), branch],
-                           capture_output=True, timeout=10)
+def _journal_in_main(branch: str, base: str, cwd: str) -> bool:
+    """0.10.59 (task 676): the branch has no code change, only journal changes (Tasks/, output/). Such a branch is
+    merged only when origin/main holds each of those files in the same form (same content, or absent when the branch
+    deleted it). Otherwise the branch's work is not in main: False. No change at all - True. Any git error - False."""
+    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base, branch, "--",
+                            "Tasks", "output"], capture_output=True, timeout=10)
     if names.returncode != 0:
         return False
     try:
@@ -245,7 +240,34 @@ def _squash_merged(branch: str, cwd: str) -> bool:
     return same.returncode == 0
 
 
+def _squash_merged(branch: str, cwd: str) -> bool:
+    """True when the branch's changes are in origin/main as content (a squash merge): for each file the branch changed
+    against its merge-base with origin/main, the file in origin/main equals the file at the branch's end (a file the
+    branch deleted must be absent there too). No changed files - True. Any error - False (fail closed)."""
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"],
+                          capture_output=True, text=True, timeout=10)
+    if base.returncode != 0 or not base.stdout.strip():
+        return False
+    # -z: names come raw (no C-quoting); --no-renames: a renamed-away file is listed too; literal pathspecs: no globs
+    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base.stdout.strip(), branch,
+                            *CODE_PATHS], capture_output=True, timeout=10)
+    if names.returncode != 0:
+        return False
+    try:
+        files = [f.decode("utf-8") for f in names.stdout.split(b"\0") if f]
+    except UnicodeDecodeError:
+        return False
+    if not files:
+        return _journal_in_main(branch, base.stdout.strip(), cwd)
+    same = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "--quiet", branch, "origin/main", "--", *files],
+                          capture_output=True, timeout=10)
+    return same.returncode == 0
+
+
 PATCH_LOG_LIMIT = "300"  # commits of origin/main (since the merge-base) that are read for a patch-id match
+# 0.10.59 (task 676): the squash check compares code only. A checklist or a journal of the agent's task (Tasks/,
+# output/) is never merged into main, so a branch that holds one still counts as squash-merged.
+CODE_PATHS = ["--", ".", ":(exclude)Tasks", ":(exclude)output"]
 
 
 def _patch_ids(data: bytes, cwd: str) -> list[str] | None:
@@ -267,15 +289,16 @@ def _squash_patch_merged(branch: str, cwd: str) -> bool:
     if base.returncode != 0 or not base.stdout.strip():
         return False
     start = base.stdout.strip()
-    diff = subprocess.run(["git", "-C", cwd, "diff", "--no-renames", "--no-color", "--no-ext-diff", start, branch],
-                          capture_output=True, timeout=20)
+    diff = subprocess.run(["git", "-C", cwd, "diff", "--no-renames", "--no-color", "--no-ext-diff", start, branch,
+                           *CODE_PATHS], capture_output=True, timeout=20)
     if diff.returncode != 0 or not diff.stdout:
         return False
     mine = _patch_ids(diff.stdout, cwd)
     if not mine or len(mine) != 1:
         return False
     log = subprocess.run(["git", "-C", cwd, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff",
-                          "-n", PATCH_LOG_LIMIT, "origin/main", f"^{start}"], capture_output=True, timeout=20)
+                          "-n", PATCH_LOG_LIMIT, "origin/main", f"^{start}", *CODE_PATHS],
+                         capture_output=True, timeout=20)
     if log.returncode != 0:
         return False
     theirs = _patch_ids(log.stdout, cwd) or []
@@ -326,11 +349,13 @@ def _content_in_main(branch: str, base: str, cwd: str) -> bool:
     origin/main at least as often as the branch adds it; each removed line occurs there no more than the base keeps it
     after the branch's removals. A file the branch deleted must hold none of its base lines; a file only the branch has
     is not in main - False. Binary change - False."""
-    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base, branch],
+    names = subprocess.run(["git", "-C", cwd, "diff", "-z", "--name-only", "--no-renames", base, branch, *CODE_PATHS],
                            capture_output=True, timeout=10)
     if names.returncode != 0:
         return False
     files = [f.decode("utf-8") for f in names.stdout.split(b"\0") if f]
+    if not files:
+        return _journal_in_main(branch, base, cwd)
     for path in files:
         diff = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff",
                                "--no-renames", base, branch, "--", path], capture_output=True, timeout=20)
@@ -456,7 +481,7 @@ def _nothing_to_lose(folder: str) -> bool | None:
     (not ignored) file, and HEAD is an ancestor of origin/main (the main working copy's HEAD when there is no
     origin/main). False - something to lose. None - unknown (a git error): the caller refuses."""
     try:
-        diff = subprocess.run(["git", "-C", folder, "diff", "HEAD", "--quiet"], capture_output=True,
+        diff = subprocess.run(["git", "-C", folder, "diff", "HEAD", "--quiet", *CODE_PATHS], capture_output=True,
                               timeout=GIT_LIVE_TIMEOUT)
     except Exception:
         return None
@@ -464,7 +489,8 @@ def _nothing_to_lose(folder: str) -> bool | None:
         return False
     if diff.returncode != 0:
         return None
-    untracked = _git_out(folder, "ls-files", "-z", "-o", "--exclude-standard")
+    # 0.10.59 (task 676): the agent's journal (Tasks/, output/) is not code: its changes are not work to lose
+    untracked = _git_out(folder, "ls-files", "-z", "-o", "--exclude-standard", *CODE_PATHS)
     if untracked is None:
         return None
     if untracked:
@@ -481,7 +507,13 @@ def _nothing_to_lose(folder: str) -> bool | None:
         return None
     if ancestor.returncode == 0:
         return True
-    return False if ancestor.returncode == 1 else None
+    if ancestor.returncode != 1:
+        return None
+    # 0.10.59 (task 676): a squash-merged branch is not an ancestor of origin/main, but its copy holds nothing new
+    branch = _git_out(folder, "symbolic-ref", "-q", "--short", "HEAD")
+    if not branch or not branch.strip():
+        return False  # detached and not an ancestor: the commits are not in main
+    return _merged_into_origin(branch.decode("utf-8", "replace").strip(), folder)
 
 
 def worktree_live(folder: str, minutes: float, now: float | None = None) -> str | None:
