@@ -136,7 +136,12 @@ DEFAULTS: dict[str, Any] = {
     "guard.archive_dir": "output/archive",   # 0.10.44: patch files of work saved before a drop (archive_evidence.py); relative - from the project folder
     "guard.live_copy_minutes": 30,           # 0.10.53 (task 676): `git worktree remove` of a copy with a file changed no earlier than N minutes ago is refused (guard.worktree_live); the archive does not lift it, the owner's yes naming the folder does
     "guard.reboot_hosts": [],                # 0.10.57 (task 841): hosts (address or user@address) whose reboot or shutdown over ssh the owner may lift by a yes naming the host (guard.py remote_reboot_host); empty - every reboot is refused
-    "guard.deferral_check": True,            # deferral_guard.py: a task deferred without a named reason (shared file, dependency) blocks the Stop of the orchestrator; false - silent
+    "hooks.in_use_guard": True,              # 0.10.60 (task 864): a stop, shutdown or access removal needs an IN-USE line naming who uses the object (in_use_guard.py); false - silent
+    "in_use.exempt": [],                     # in_use_guard.py: regular expressions of the command text that pass without an IN-USE line (own throwaway objects)
+    "hands_off.allow": [],                   # hands_off.py: regular expressions (command text, file path or tool name) the orchestrator may do by hand, e.g. "^git merge --squash", "restart_own_server\\.sh"
+    "hands_off.exempt_paths": [],            # hands_off.py: extra paths (relative - from the project) the orchestrator may edit besides the board, task files, output/ and the error log
+    "hands_off.tracker_tools": [],           # hands_off.py: regular expressions of full MCP tool names that count as a tracker change (besides the built-in tracker servers)
+    "guard.deferral_check": True,           # deferral_guard.py: a task deferred without a named reason (shared file, dependency) blocks the Stop of the orchestrator; false - silent
     "guard.parallel_min": 6,                 # deferral_guard.py: the check runs only while fewer executor attempts than this are running
     "guard.deferral_words": [r"очередь дальше", r"в очеред", r"\bпотом\b", r"следующим\b", r"после того как", r"\bqueue", r"\bnext up\b", r"\bup next\b", r"\blater\b", r"\bafter\b.{0,60}\b(finish|done|merge|complete|land)"],  # regular expressions of a deferral, any letter case
     "command_evidence.shell_langs": ["bash", "sh", "shell", "zsh", "console", "powershell", "pwsh", "ps1", "cmd", "bat", "batch"],  # code block languages that count as commands
@@ -171,6 +176,7 @@ OPT_IN_HOOKS = (
     "publish_docs_guard", "command_evidence", "infra_question_docs_first", "commit_checklist",
     "staged_json_guard", "fix_revert_check", "migration_rule",
     "context_guard", "part_done_nudge",  # guard against a bloated agent context
+    "hands_off",  # 0.10.60 (task 864): the orchestrator session does not change systems with its own hands
 )
 for _name in OPT_IN_HOOKS:
     DEFAULTS[f"hooks.{_name}"] = False

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.10.60
+
+- Hands off (task 864): new hook `hands_off.py` (PreToolUse Bash, PowerShell, Edit, Write, MultiEdit, NotebookEdit,
+  `mcp__*`). In the orchestrator session (the `orchestrator` skill was called or an agent was launched with a `LADDER:`
+  line; a subagent call with `agent_id` passes) it denies the changing actions: git commit, push, merge, tag,
+  cherry-pick, rebase, revert, am; switching a VM or a host on or off; starting, stopping or restarting a service,
+  container or database; taking access away; a tracker or code-host change (a tracker MCP tool that creates, updates or
+  deletes; curl, gh, tea, glab POST, PUT, PATCH, DELETE to a tracker API; `gh issue|pr create|edit|close|merge|comment`);
+  an Edit, Write, MultiEdit or NotebookEdit of a file inside a git repository, and a shell write into a tracked file.
+  Passes: the board and the task registry, the task folders, the state folder, `output/`, the error log, any read. The
+  refusal says to hand the work to an executor. Off by default: `hooks.hands_off` = true switches it on. Standing
+  exceptions: `hands_off.allow` (regular expressions of command, path or tool name), `hands_off.exempt_paths`,
+  `hands_off.tracker_tools`.
+- In use (task 864): new hook `in_use_guard.py` (PreToolUse Bash, PowerShell; every session and every agent; on by
+  default, switch `hooks.in_use_guard`). A stop or restart of a service or database, a shutdown, reboot or suspend of a
+  VM or host, and the removal of access need a line `IN-USE: <object>: enabled by <who, when>; sessions <...>;
+  connections <...>; chat <...>` in the command `description`, in a comment of the command, or in the assistant text of
+  the turn (naming an object of the command), with all four fields filled ("none" is an answer, "?" is not). Without it
+  the command is denied with the sample and the commands that answer the questions. `in_use.exempt` passes own
+  throwaway objects; a command that itself creates the object (`systemd-run --unit`, `docker run --name`) passes.
+- New `action_classes.py`: which side effect a shell command has, from the parsed words (wrappers, ssh, PowerShell
+  script blocks and cmdlets; heredoc bodies fed to `cat`, `python`, `git` and PowerShell here-strings are data;
+  backticks in single quotes are text; ssh options in a variable and `$VAR 'remote command'` are looked into).
+- `cmdparse.py`: `sudo -n` and `doas -n` take no value (`-n` was read as `nice -n 5`, so `sudo -n systemctl stop x` lost
+  its command). This also makes the guard see such commands.
+- New `scripts/replay_hands_off.py`: runs both mechanisms over past session journals, one JSON line per hit.
+- Tests: `tests/test_hands_off_864.py` (classification hits and passes, bash and PowerShell forms, the orchestrator,
+  agent and ordinary session, board, output, error log and read passes, the allow list, tracker tools, IN-USE lines).
+
 ## 0.10.59
 
 - Guard (task 676): a branch squash-merged into origin/main is deleted with `git branch -D` without a yes also when

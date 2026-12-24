@@ -59,7 +59,9 @@ def head_args(words: list) -> tuple[str, list, bool]:
             while i < len(words):
                 t = words[i][0]
                 if (t.startswith("-") and len(t) > 1) or NUMBER.match(t) or ASSIGN.match(t):
-                    i += 1 + (1 if t in SKIP_VALUE else 0)
+                    # `sudo -n` is "non-interactive" and takes no value (`nice -n 5` does): 0.10.60
+                    takes = t in SKIP_VALUE and not (t == "-n" and name in ("sudo", "doas"))
+                    i += 1 + (1 if takes else 0)
                 else:
                     break
             continue

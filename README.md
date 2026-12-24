@@ -281,6 +281,10 @@ Key groups:
   allow-list file.
 - `guard.*`: `owner_approved_bypass`, `allow_remote_branch_delete`, `shell_repo_writes` (+ `shell_repo_writes_exempt`),
   `interpreter_writes` (default `true`: an interpreter writing a tracked file asks the owner; `false` - the ask rule is silent).
+- `hands_off.*` (0.10.60): `allow` (regular expressions of the command, file path or tool name the orchestrator may
+  do by hand), `exempt_paths` (extra editable paths), `tracker_tools` (regular expressions of MCP tool names that are
+  tracker changes); switch `hooks.hands_off` (default `false`). `in_use.exempt` (regular expressions of command text
+  that need no IN-USE line); switch `hooks.in_use_guard` (default `true`).
 - `queue.*`: slot thresholds (CPU 80%, memory 70%), slot check period, name of the scheduled watcher task.
 - `machines.*`: remote build machine (`machines.remote.enabled`, host, work dir, `machines.remote.commands`: which
   commands `lockq.sh run` sends there) and the night window.
@@ -412,6 +416,7 @@ On by default:
 | env_dump_guard.py | PreToolUse Bash, PowerShell | dumping the whole environment: ask (deny in bypass mode) |
 | allow_guard.py | PreToolUse Bash, PowerShell | subagent runs `lockq.sh allow` (one-time heavy-run permission): deny; the main session passes |
 | api_secret_echo_guard.py | PreToolUse Bash, PowerShell | `curl` with a secret that prints the response: ask |
+| in_use_guard.py | PreToolUse Bash, PowerShell | a stop or restart of a service or database, a shutdown, reboot or suspend of a VM or host, the removal of access: deny until an `IN-USE:` line names who uses the object (see below); switch `hooks.in_use_guard` |
 | ladder.py | PreToolUse/PostToolUse Agent, Stop | ladder line check, attempt record, reminder to close attempts |
 | deferral_guard.py | Stop | orchestrator sessions: a task deferred to "later" without a named reason (shared file, dependency) while fewer than `guard.parallel_min` agents run: block once |
 | orphans.py | UserPromptSubmit | reports orphaned processes and worktrees |
@@ -445,9 +450,47 @@ Off by default (enable with `"hooks": {"<switch>": true}`):
 | migration_rule.py | PreToolUse Agent, SendMessage | denies waiving a "migrate what you touch" project rule (text and names from `migration_rule.*`) |
 | context_guard.py | PreToolUse SendMessage; UserPromptSubmit (`prompt`, arms the owner's `same agent:` waiver) | denies messages to an agent whose context grew past the limit; the waiver must come from the owner's prompt |
 | part_done_nudge.py | PostToolUse Bash | after a push by a large-context subagent: write the resume note and finish |
+| hands_off.py | PreToolUse Bash, PowerShell, Edit, Write, MultiEdit, NotebookEdit, mcp__* | orchestrator session only: no commit, push, merge, tag, VM or service control, tracker change, or edit of a repository file by hand; hand it to an executor (see below) |
 | agent_registry.py | PostToolUse Write, Bash, PowerShell | records the model files and zone files (`hooks.own_test_zones`) and folders the agent created (`agent-created.jsonl`) and drops the entries of deleted files |
 | blender_registry.py | PreToolUse and PostToolUse mcp__blender__execute_blender_code | notes the zone paths named in the Blender code that do not exist yet, records those that exist after the call (same registry) |
 | artifact_question.py | Stop | blocks a reply that asks to delete the agent's own recorded test artifacts or a test root (`artifacts.test_roots`) |
+
+**Orchestrator keeps its hands off (`hands_off.py`, 0.10.60, off by default: `"hooks": {"hands_off": true}`).** In a
+session where the orchestrator role is active (the `orchestrator` skill was called, or an agent was launched with a
+`LADDER:` line) and only in the main session (a subagent call carries `agent_id` and passes), the hook denies the
+changing actions: `git commit`, `push`, `merge`, `tag`, `cherry-pick`, `rebase`, `revert`, `am`; switching a VM or a
+host on or off (`Start-VM`, `Stop-VM`, `Restart-VM`, `govc vm.power`, `virsh`, `VBoxManage`, `qm`, `ssh <host>
+shutdown`/`reboot`); starting, stopping or restarting a service, container or database (`systemctl`, `service`,
+`Start-Service`/`Stop-Service`/`Restart-Service`, `sc`, `net`, `docker`, `kubectl`, `pg_ctl`); taking access away
+(`userdel`, `Remove-LocalUser`, firewall blocks, `gh ssh-key delete`); a change in an issue tracker or a code host (an
+MCP tool of a tracker server that creates, updates or deletes; `curl`/`gh`/`tea`/`glab` POST, PUT, PATCH or DELETE to a
+tracker API; `gh issue|pr create|edit|close|merge|comment`); an Edit, Write, MultiEdit or NotebookEdit of a file inside
+any git repository, and a shell write into a tracked file. It passes the board and the task registry (`paths.board`,
+`paths.task_registry`), the task folders (`paths.tasks_dir`), the state folder (`paths.state_dir`), `output/`, the error
+log (`paths.errors_dir`), the extra paths of `hands_off.exempt_paths`, every read, and anything matching a regular
+expression of `hands_off.allow` (standing exceptions of the project, for example `"^git merge --squash"`; default
+empty). The refusal says to hand the work to an executor. `hands_off.tracker_tools` adds regular expressions of MCP
+tool names that count as a tracker change. Reading commands (`git status`, `git log`, `systemctl status`, `Get-VM`,
+`gh pr list`, `curl -X GET`) pass; so do `-WhatIf` and `--dry-run` forms and text inside quotes or heredocs that only
+store data.
+
+**Who uses the object now (`in_use_guard.py`, 0.10.60, on by default, every session and every agent).** Before a stop or
+restart of a service or database, a shutdown, reboot or suspend of a VM or host, or the removal of access (a user, a
+key, a group member, a token, a firewall block), the session must say who is using that object at this moment, in one
+line in the `description` of the command, in a comment of the command, or in the assistant text of the same turn:
+
+```
+IN-USE: <object>: enabled by <who, when>; sessions <who is logged in or none>; connections <clients connected now or none>; chat <what the work chat says about it or none>
+```
+
+All four fields are filled; "none" is an answer, `?`, `unknown`, `TBD` or an empty field is not. A line in the text must
+name an object that appears in the command. Russian field names (`включил`, `сессии`, `подключения`, `чат`) are
+accepted. Without a valid line the command is denied, and the refusal names the commands that answer the four
+questions (who switched it on, `who`/`quser`, `ss -tnp`/`pg_stat_activity`, the work chat). Not covered: a script file
+run by name (its text is not in the command), a stop by process id. `in_use.exempt` (regular expressions of the command
+text, default empty) lets own throwaway objects pass; a command that itself creates the object with `systemd-run
+--unit` or `docker run --name` and has no `ssh` passes. `scripts/replay_hands_off.py` replays both mechanisms over
+past session journals (every hit is one line of JSON), the way a new heuristic is checked before it is switched on.
 
 Writes to tracked files from the shell (`>`, `tee`, `sed -i`, `python -c "open(..., 'w')"`, `Set-Content`) are denied
 when `guard.shell_repo_writes` is true (it is off by default); use Edit/Write instead. An interpreter (python, node,

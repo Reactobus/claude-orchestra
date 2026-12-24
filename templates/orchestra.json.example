@@ -80,8 +80,16 @@
     "fix_revert_check": false,
     "migration_rule": false,
     "context_guard": false,
-    "part_done_nudge": false
+    "part_done_nudge": false,
+    "hands_off": false,
+    "in_use_guard": true
   },
+  "hands_off": {
+    "allow": [],
+    "exempt_paths": [],
+    "tracker_tools": []
+  },
+  "in_use": {"exempt": []},
   "queue": {
     "slots": {"cpu_max_pct": 80, "mem_max_pct": 70},
     "watchdog_task": ""
