@@ -136,7 +136,6 @@ DEFAULTS: dict[str, Any] = {
     "guard.archive_dir": "output/archive",   # 0.10.44: patch files of work saved before a drop (archive_evidence.py); relative - from the project folder
     "guard.live_copy_minutes": 30,           # 0.10.53 (task 676): `git worktree remove` of a copy with a file changed no earlier than N minutes ago is refused (guard.worktree_live); the archive does not lift it, the owner's yes naming the folder does
     "guard.reboot_hosts": [],                # 0.10.57 (task 841): hosts (address or user@address) whose reboot or shutdown over ssh the owner may lift by a yes naming the host (guard.py remote_reboot_host); empty - every reboot is refused
-    "hooks.in_use_guard": True,              # 0.10.60 (task 864): a stop, shutdown or access removal needs an IN-USE line naming who uses the object (in_use_guard.py); false - silent
     "in_use.exempt": [],                     # in_use_guard.py: regular expressions of the command text that pass without an IN-USE line (own throwaway objects)
     "hands_off.allow": [],                   # hands_off.py: regular expressions (command text, file path or tool name) the orchestrator may do by hand, e.g. "^git merge --squash", "restart_own_server\\.sh"
     "hands_off.exempt_paths": [],            # hands_off.py: extra paths (relative - from the project) the orchestrator may edit besides the board, task files, output/ and the error log
@@ -177,6 +176,7 @@ OPT_IN_HOOKS = (
     "staged_json_guard", "fix_revert_check", "migration_rule",
     "context_guard", "part_done_nudge",  # guard against a bloated agent context
     "hands_off",  # 0.10.60 (task 864): the orchestrator session does not change systems with its own hands
+    "in_use_guard",  # 0.10.61 (task 864): a stop, shutdown or access removal needs an IN-USE line (in_use_guard.py); off until the project switches it on
 )
 for _name in OPT_IN_HOOKS:
     DEFAULTS[f"hooks.{_name}"] = False

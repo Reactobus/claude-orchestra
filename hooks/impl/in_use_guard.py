@@ -18,7 +18,7 @@ Russian field names are accepted:
 Which commands count is decided by action_classes.py: vm_down, svc_down, revoke. Without a valid line the command is
 denied with a sample and the commands that answer the four questions. Applies to every session and every agent.
 
-Switch: `hooks.in_use_guard` (true by default). Exceptions: `in_use.exempt` (regular expressions of the command text,
+Switch: `hooks.in_use_guard` (false by default: a project that wants the rule sets it true in .claude/orchestra.json). Exceptions: `in_use.exempt` (regular expressions of the command text,
 default empty). Any error - silence (fail-open).
 Run: `bash "<plugin>/hooks/run.sh" in_use_guard.py` (PreToolUse Bash|PowerShell).
 """

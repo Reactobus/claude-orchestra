@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.61
+
+- In use (task 864): `in_use_guard.py` is off by default (`hooks.in_use_guard` = true switches it on); 0.10.60 shipped it on.
+
 ## 0.10.60
 
 - Hands off (task 864): new hook `hands_off.py` (PreToolUse Bash, PowerShell, Edit, Write, MultiEdit, NotebookEdit,

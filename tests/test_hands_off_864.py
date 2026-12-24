@@ -33,7 +33,7 @@ def proj(tmp_path):
     git(p, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-q', '-m', 'init')
     for d in ('output/orchestrator', 'Tasks/1.x', '.claude/errors'):
         (p / d).mkdir(parents=True)
-    (p / '.claude' / 'orchestra.json').write_text('{"hooks": {"hands_off": true}}', encoding='utf-8')
+    (p / '.claude' / 'orchestra.json').write_text('{"hooks": {"hands_off": true, "in_use_guard": true}}', encoding='utf-8')
     return p
 
 
@@ -302,7 +302,7 @@ DOWN = ['systemctl stop postgresql', 'sudo systemctl restart db01', 'ssh root@db
 
 @pytest.mark.parametrize('command', DOWN)
 def test_in_use_denied_without_line(proj, command):
-    set_config(proj, {})
+    set_config(proj, {'hooks': {'in_use_guard': True}})
     out = run('in_use_guard.py', proj, sh(command))
     assert out and out['permissionDecision'] == 'deny'
     assert 'IN-USE:' in out['permissionDecisionReason']
@@ -387,9 +387,15 @@ def test_powershell_script_from_stdin_is_a_command():
 
 
 def test_in_use_exempt_and_switch(proj):
-    set_config(proj, {'in_use': {'exempt': ['scratch-db']}})
+    set_config(proj, {'hooks': {'in_use_guard': True}, 'in_use': {'exempt': ['scratch-db']}})
     assert run('in_use_guard.py', proj, sh('docker stop scratch-db')) is None
+    assert run('in_use_guard.py', proj, sh('systemctl stop db01'))['permissionDecision'] == 'deny'
     set_config(proj, {'hooks': {'in_use_guard': False}})
+    assert run('in_use_guard.py', proj, sh('systemctl stop db01')) is None
+
+
+def test_in_use_off_by_default(proj):
+    set_config(proj, {})
     assert run('in_use_guard.py', proj, sh('systemctl stop db01')) is None
 
 

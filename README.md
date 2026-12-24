@@ -284,7 +284,7 @@ Key groups:
 - `hands_off.*` (0.10.60): `allow` (regular expressions of the command, file path or tool name the orchestrator may
   do by hand), `exempt_paths` (extra editable paths), `tracker_tools` (regular expressions of MCP tool names that are
   tracker changes); switch `hooks.hands_off` (default `false`). `in_use.exempt` (regular expressions of command text
-  that need no IN-USE line); switch `hooks.in_use_guard` (default `true`).
+  that need no IN-USE line); switch `hooks.in_use_guard` (default `false`).
 - `queue.*`: slot thresholds (CPU 80%, memory 70%), slot check period, name of the scheduled watcher task.
 - `machines.*`: remote build machine (`machines.remote.enabled`, host, work dir, `machines.remote.commands`: which
   commands `lockq.sh run` sends there) and the night window.
@@ -416,7 +416,6 @@ On by default:
 | env_dump_guard.py | PreToolUse Bash, PowerShell | dumping the whole environment: ask (deny in bypass mode) |
 | allow_guard.py | PreToolUse Bash, PowerShell | subagent runs `lockq.sh allow` (one-time heavy-run permission): deny; the main session passes |
 | api_secret_echo_guard.py | PreToolUse Bash, PowerShell | `curl` with a secret that prints the response: ask |
-| in_use_guard.py | PreToolUse Bash, PowerShell | a stop or restart of a service or database, a shutdown, reboot or suspend of a VM or host, the removal of access: deny until an `IN-USE:` line names who uses the object (see below); switch `hooks.in_use_guard` |
 | ladder.py | PreToolUse/PostToolUse Agent, Stop | ladder line check, attempt record, reminder to close attempts |
 | deferral_guard.py | Stop | orchestrator sessions: a task deferred to "later" without a named reason (shared file, dependency) while fewer than `guard.parallel_min` agents run: block once |
 | orphans.py | UserPromptSubmit | reports orphaned processes and worktrees |
@@ -438,6 +437,7 @@ Off by default (enable with `"hooks": {"<switch>": true}`):
 | secret_file_dump_guard.py | PreToolUse Bash, PowerShell | printing a whole secrets file: ask |
 | copyable_block.py | UserPromptSubmit, Stop | text meant for copying goes in a code block |
 | disk_space_evidence.py | Stop, SubagentStop | disk space is stated only from a measurement of this turn |
+| in_use_guard.py | PreToolUse Bash, PowerShell | a stop or restart of a service or database, a shutdown, reboot or suspend of a VM or host, the removal of access: deny until an `IN-USE:` line names who uses the object (see below); switch `hooks.in_use_guard` |
 | clickup.py | UserPromptSubmit, Stop | offers to record finished tasks in a tracker |
 | skill_advisor.py | UserPromptSubmit, PostToolUse | suggests a skill by configurable rules |
 | publish_docs_guard.py | PreToolUse Bash, PowerShell | documents committed to shared repos must be humanized and chat-free |
@@ -474,7 +474,7 @@ tool names that count as a tracker change. Reading commands (`git status`, `git 
 `gh pr list`, `curl -X GET`) pass; so do `-WhatIf` and `--dry-run` forms and text inside quotes or heredocs that only
 store data.
 
-**Who uses the object now (`in_use_guard.py`, 0.10.60, on by default, every session and every agent).** Before a stop or
+**Who uses the object now (`in_use_guard.py`, 0.10.60, off by default: `"hooks": {"in_use_guard": true}`; when on, every session and every agent).** Before a stop or
 restart of a service or database, a shutdown, reboot or suspend of a VM or host, or the removal of access (a user, a
 key, a group member, a token, a firewall block), the session must say who is using that object at this moment, in one
 line in the `description` of the command, in a comment of the command, or in the assistant text of the same turn:

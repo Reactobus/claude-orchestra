@@ -82,7 +82,7 @@
     "context_guard": false,
     "part_done_nudge": false,
     "hands_off": false,
-    "in_use_guard": true
+    "in_use_guard": false
   },
   "hands_off": {
     "allow": [],
