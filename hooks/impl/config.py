@@ -134,6 +134,7 @@ DEFAULTS: dict[str, Any] = {
     "guard.owner_approval_minutes": 30,      # the owner's approval counts while his last prompt is not older than this (owner_approval.py)
     "guard.owner_approval_words": ["yes", "ok", "approve", "approved", "да", "ок", "вправе", "разрешаю", "одобряю", "подтверждаю"],  # whole words of the approval in the owner's prompt
     "guard.archive_dir": "output/archive",   # 0.10.44: patch files of work saved before a drop (archive_evidence.py); relative - from the project folder
+    "guard.archive_max_mb": 200,             # 0.10.63 (task 676): untracked files of one copy above this many MB are not archived before worktree remove --force
     "guard.live_copy_minutes": 30,           # 0.10.53 (task 676): `git worktree remove` of a copy with a file changed no earlier than N minutes ago is refused (guard.worktree_live); the archive does not lift it, the owner's yes naming the folder does
     "guard.reboot_hosts": [],                # 0.10.57 (task 841): hosts (address or user@address) whose reboot or shutdown over ssh the owner may lift by a yes naming the host (guard.py remote_reboot_host); empty - every reboot is refused
     "in_use.exempt": [],                     # in_use_guard.py: regular expressions of the command text that pass without an IN-USE line (own throwaway objects)

@@ -519,7 +519,8 @@ A reboot or shutdown of a host over ssh is refused like the other disk and reboo
 A local shutdown, a host outside the list, a second command in the same line and disk operations stay refused.
 
 Work saved in the project archive needs no yes (`archive_evidence.py`, folder `guard.archive_dir`, default
-`output/archive`, relative to the project). `git stash drop stash@{N}` is allowed when an archive file holds the same
+`output/archive`, relative to the project; untracked files of a copy above `guard.archive_max_mb`, default 200 MB, are not
+archived). `git stash drop stash@{N}` is allowed when an archive file holds the same
 bytes as `git stash show -p --include-untracked stash@{N}`; `git worktree remove --force <folder>` is allowed when an
 archive file holds the same bytes as `git diff HEAD --binary` of that folder (a clean folder needs no archive; a folder
 with untracked files is never saved by this rule). `git worktree remove` of a copy is refused with or without

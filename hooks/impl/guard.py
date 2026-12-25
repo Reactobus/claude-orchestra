@@ -580,6 +580,8 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None, reasons: list[str] | 
                 continue
             if name != "git":
                 continue
+            # 0.10.63 (task 676): redirection targets (`2>&1 | tail`, `> log`) are not git arguments
+            args = [w for w in args if not w[2]]
             found = git_findings(args, clean_off=clean_env_off(raw_cmd))
             if not found:
                 continue

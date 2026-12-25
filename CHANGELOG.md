@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.63
+
+- Task 676: a compound command whose extra parts are harmless (`cd` into the repository, `date`, `echo`, `| tail`,
+  `2>&1`, `;`, `&&`) gets the decision of its single git command. The redirection `2>&1` was read as branch names
+  (`2`, `1`), so `git branch -D <merged> 2>&1 | tail -1` was refused. Now the file descriptor digit is not a word
+  (cmdparse) and redirection targets are not git arguments (guard.git_lift). A dangerous part still gets the block.
+- Task 676: a working copy with untracked files is archived before its removal. `scripts/worktree_remove.sh` first
+  writes `<name>-<stamp>.patch` (tracked changes), `<name>-<stamp>.tar` (untracked files) and
+  `<name>-<stamp>.manifest.json` (sha256 of each file) into `guard.archive_dir`, then runs `git worktree remove --force`.
+  `worktree_archived` accepts such a copy only when the patch and every untracked file match the manifest byte for
+  byte; a file not in the manifest or a different hash is not saved (the owner's yes is needed). Secret-like and
+  browser-profile names are never archived. New setting `guard.archive_max_mb` (default 200): above it, no archive.
+- `scripts/worktree_remove.sh` removes `.tools` only when it is a link (junction or symlink). A real folder with files
+  made Directory.Delete fail (IOException); now the script exits 3 and leaves the copy alone.
+- `scripts/worktree_remove.sh` refuses a live copy first (a file changed within `guard.live_copy_minutes`, the same rule
+  as the hook): exit 4, nothing touched. The hook sees only the script command, not the `--force` inside it.
+
 ## 0.10.62
 
 - Model ladder (task 893): `ladder.enforce` is on by default. A project that never set the key was not checked at all; now an unset key means the check is on, and only an explicit `"ladder": {"enforce": false}` turns it off.

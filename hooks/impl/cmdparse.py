@@ -192,6 +192,10 @@ def _pipelines(text: str) -> list[list[list[Word]]]:
         elif c in "{}" and not st["word"] and (i + 1 >= n or text[i + 1] in " \t\r\n;)"):
             pipe_end()  # a brace block word ({ ... }, `try { ... }`) separates commands, as ( ) does
         elif c in "<>":
+            # 0.10.63 (task 676): `2>&1`, `1>file`: a digit word glued to a redirection is a file descriptor, not an argument
+            if st["word"] and buf and all(ch.isdigit() for ch in buf):
+                buf.clear()
+                st["word"] = False
             word_end()
             st["redir"] = True
         else:

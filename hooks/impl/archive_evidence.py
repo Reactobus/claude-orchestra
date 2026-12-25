@@ -13,10 +13,20 @@ files) has nothing to save, so it is saved by definition.
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import subprocess
+import sys
+import tarfile
+import time
 from pathlib import Path
 
 GIT_TIMEOUT = 30  # seconds per git call; a timeout is an error (fail closed)
+MANIFEST_SUFFIX = ".manifest.json"
+DEFAULT_MAX_MB = 200  # guard.archive_max_mb default: the untracked files of one copy above this are not archived
+# 0.10.63: names that are never copied into the archive (secrets, tokens, browser profiles and their cookies)
+SECRET_LIKE = re.compile(r"(?i)(secret|token|password|passwd|credential|cookie|\.env|\.pem|\.key\b|private|"
+                         r"profile|default|user data|local storage|login)")
 
 
 def archive_dir(cfg) -> Path | None:
@@ -73,19 +83,158 @@ def branch_archived(cfg, repo: str, branch: str) -> bool:
     return _saved(_git_bytes(repo, "diff", f"origin/main...{branch}", "--binary", "--no-color"), cfg)
 
 
+def _untracked(folder: str) -> list[str] | None:
+    """Untracked, not ignored files of the folder (relative names); None on any error (fail closed)."""
+    raw = _git_bytes(folder, "ls-files", "--others", "--exclude-standard", "-z")
+    if raw is None:
+        return None
+    try:
+        return [n.decode("utf-8") for n in raw.split(b"\0") if n]
+    except UnicodeDecodeError:
+        return None
+
+
+def _sha_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _manifests(folder: Path) -> list[dict]:
+    out: list[dict] = []
+    for path in folder.glob("*" + MANIFEST_SUFFIX):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            out.append(data)
+    return out
+
+
 def worktree_archived(cfg, folder: str) -> bool:
-    """True when the folder has no uncommitted work left out of the archive: a clean folder is saved by definition,
-    a folder with changes is saved when the archive holds its `git diff HEAD --binary` as the same bytes. Untracked
-    files are never in that patch, so a folder with untracked files is not saved (fail closed)."""
-    untracked = _git_bytes(folder, "ls-files", "--others", "--exclude-standard", "-z")
-    if untracked is None or untracked:
+    """True when the folder has no uncommitted work left out of the archive. A clean folder is saved by definition.
+    Tracked changes: the archive holds their `git diff HEAD --binary` as the same bytes. Untracked files (0.10.63,
+    task 676): a manifest in the archive names the same patch, and every untracked file of the folder is listed in it
+    with the same sha256, and the manifest's tar file has its recorded sha256. Any other case - not saved (fail closed)."""
+    untracked = _untracked(folder)
+    if untracked is None:
         return False
     patch = _git_bytes(folder, "diff", "HEAD", "--binary", "--no-color")
     if patch is None:
         return False
-    if not patch:
+    if not patch and not untracked:
         return True  # nothing uncommitted: nothing to save
-    return _saved(patch, cfg)
+    if patch and not _saved(patch, cfg):
+        return False
+    if not untracked:
+        return True
+    store = archive_dir(cfg)
+    if store is None or not store.is_dir():
+        return False
+    digest = hashlib.sha256(patch).hexdigest()
+    for manifest in _manifests(store):
+        files = manifest.get("files")
+        tar_name = manifest.get("tar")
+        if manifest.get("patch_sha256") != digest or not isinstance(files, dict) or not isinstance(tar_name, str):
+            continue
+        if not all(name in files for name in untracked):
+            continue
+        try:
+            if any(_sha_file(Path(folder) / name) != files[name] for name in untracked):
+                continue
+            tar = store / tar_name
+            if tar.parent != store or not tar.is_file() or _sha_file(tar) != manifest.get("tar_sha256"):
+                continue
+        except OSError:
+            continue
+        return True
+    return False
+
+
+def _secret_like(name: str) -> bool:
+    return SECRET_LIKE.search(name) is not None
+
+
+def save_worktree(cfg, folder: str) -> tuple[bool, str]:
+    """0.10.63 (task 676): write the archive of a folder before `git worktree remove --force`: the tracked patch
+    (`<name>-<stamp>.patch`), the untracked files (`<name>-<stamp>.tar`) and the manifest (`<name>-<stamp>.manifest.json`,
+    sha256 of every file). Refused (False, reason) for a secret-like or browser-profile name, for a total above
+    guard.archive_max_mb, or on any error. Returns True only when worktree_archived confirms the result."""
+    untracked = _untracked(folder)
+    if untracked is None:
+        return False, "git ls-files failed: the folder is not saved"
+    store = archive_dir(cfg)
+    if store is None:
+        return False, "guard.archive_dir cannot be read: the folder is not saved"
+    for name in untracked:
+        if _secret_like(name):
+            return False, f"untracked file {name} has a secret-like or profile name: not archived, the owner decides"
+    total = sum((Path(folder) / name).stat().st_size for name in untracked if (Path(folder) / name).is_file())
+    limit_mb = float(cfg.get("guard.archive_max_mb") or DEFAULT_MAX_MB)
+    if total > limit_mb * 1024 * 1024:
+        return False, (f"untracked files take {total / 1048576:.1f} MB, above guard.archive_max_mb = {limit_mb:g}: "
+                       "not archived; raise the limit or keep the copy")
+    patch = _git_bytes(folder, "diff", "HEAD", "--binary", "--no-color")
+    if patch is None:
+        return False, "git diff failed: the folder is not saved"
+    if not patch and not untracked:
+        return True, "clean copy: nothing to save"
+    store.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(folder).name) + "-" + stamp
+    try:
+        if patch:
+            with (store / (base + ".patch")).open("xb") as handle:
+                handle.write(patch)
+        files: dict[str, str] = {}
+        tar_name = base + ".tar"
+        if untracked:
+            for name in untracked:
+                files[name] = _sha_file(Path(folder) / name)
+            with (store / tar_name).open("xb") as raw, tarfile.open(fileobj=raw, mode="w") as tar:
+                for name in untracked:
+                    tar.add(str(Path(folder) / name), arcname=name, recursive=False)
+        manifest = {"folder": folder, "patch_sha256": hashlib.sha256(patch).hexdigest(), "files": files,
+                    "tar": tar_name if untracked else "", "tar_sha256": _sha_file(store / tar_name) if untracked else ""}
+        with (store / (base + MANIFEST_SUFFIX)).open("x", encoding="utf-8") as handle:
+            json.dump(manifest, handle, ensure_ascii=False, indent=1)
+    except OSError as exc:
+        return False, f"archive write failed: {exc}"
+    if not worktree_archived(cfg, folder):
+        return False, "archive written but not confirmed by the check: the folder is kept"
+    return True, f"saved: {len(untracked)} untracked files, patch {len(patch)} bytes, manifest {base}{MANIFEST_SUFFIX}"
+
+
+def _cli(argv: list[str]) -> int:
+    """`archive_evidence.py save|check|live <folder> <main folder>` (used by scripts/worktree_remove.sh).
+    save, check: exit 0 - saved; 2 - not saved. live: exit 0 - not live (the copy may go); 4 - live, refuse (0.10.63,
+    task 676: the same worktree_live rule as the hook, guard.live_copy_minutes)."""
+    import config  # noqa: E402  (only the CLI needs it)
+    if len(argv) != 3 or argv[0] not in ("save", "check", "live"):
+        print("usage: archive_evidence.py save|check|live <folder> <main folder>", file=sys.stderr)
+        return 2
+    cfg = config.load(Path(argv[2]))
+    if argv[0] == "live":
+        import guard  # noqa: E402  (the rule lives in guard.py; imported here, not at module load: guard imports this module)
+        why = guard.worktree_live(argv[1], cfg.get("guard.live_copy_minutes"))
+        if why is None:
+            print("not live")
+            return 0
+        print("live copy: " + why)
+        return 4
+    if argv[0] == "check":
+        ok, text = worktree_archived(cfg, argv[1]), "check"
+    else:
+        ok, text = save_worktree(cfg, argv[1])
+    print(text)
+    return 0 if ok else 2
+
+
+if __name__ == "__main__":
+    sys.exit(_cli(sys.argv[1:]))
 
 
 def bundle_name(branch: str) -> str:
