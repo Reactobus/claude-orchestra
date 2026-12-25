@@ -21,8 +21,10 @@ def _run_pre(tmp_path, enforce):
     return proc.stdout
 
 
-def test_enforce_is_off_by_default(tmp_path):
-    assert _run_pre(tmp_path, None) == ""
+def test_enforce_is_on_by_default(tmp_path):
+    # 0.10.62 (task 893): an unset key means the check is on
+    out = json.loads(_run_pre(tmp_path, None))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_enforce_on_denies_launch_without_ladder_line(tmp_path):

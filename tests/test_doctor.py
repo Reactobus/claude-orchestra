@@ -38,6 +38,7 @@ def test_clean_project_passes(tmp_path):
     make_plugin(plugin)
     make_project(project, {"hooks": {"Stop": [{"hooks": [
         {"type": "command", "command": 'bash "$CLAUDE_PROJECT_DIR/.claude/hooks/py.sh" self-learning.py'}]}]}})
+    (project / ".claude" / "orchestra.json").write_text(json.dumps({"ladder": {"class_start": {"docs": 1}}}), encoding="utf-8")
     r = run(plugin, project)
     assert r.returncode == 0, r.stdout
     assert "no duplicates" in r.stdout

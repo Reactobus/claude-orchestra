@@ -46,6 +46,8 @@ def env(tmp_path):
     plugin = make_install(tmp_path / "home" / ".claude")
     project = tmp_path / "proj"
     (project / ".claude").mkdir(parents=True)
+    # a project with class starts has no ladder warnings (0.10.62), so the silence checks below test the autoupdate hint only
+    (project / ".claude" / "orchestra.json").write_text(json.dumps({"ladder": {"class_start": {"docs": 1}}}), encoding="utf-8")
     user = tmp_path / "home" / ".claude" / "settings.json"
     return plugin, project, user
 
@@ -96,7 +98,7 @@ def test_broken_user_settings_is_silent(env):
 def test_config_switch_off_is_silent(env):
     plugin, project, user = env
     (project / ".claude" / "orchestra.json").write_text(
-        json.dumps({"doctor": {"autoupdate_hint": False}}), encoding="utf-8")
+        json.dumps({"doctor": {"autoupdate_hint": False}, "ladder": {"class_start": {"docs": 1}}}), encoding="utf-8")
     res = run(plugin, project, user)
     assert res.returncode == 0
     assert res.stdout.strip() == ""

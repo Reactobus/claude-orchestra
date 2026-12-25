@@ -36,11 +36,12 @@ product) can be given a minimum step with `ladder.min_level` in `.claude/orchest
 `{"critical-class": 13}`. The `ladder.py hook-pre` hook refuses to launch an executor of such a class below that step.
 
 Starting step of a class: `ladder.class_start` maps a class to the step where its tasks start, e.g.
-`{"port-class": 2}`. A launch above that step is allowed only with one of two things in the prompt:
+`{"port-class": 2}`. A class missing from the map starts at step 1 (since 0.10.62). A launch above that step is allowed only with one of two things:
 
 - `prev=<attempt-id>` of an earlier attempt of the same class whose outcome is `escalated` (the new step may be higher
   than that attempt's step). An attempt with outcome `accepted`, another class, or an unknown id is refused.
-- a line `LADDER-OVERRIDE: <reason>`, the reason 20 characters or longer. The reason is written to the attempt record
+- a line `LADDER-OVERRIDE: <reason>`, the reason 20 characters or longer, written by the OWNER in their own message in
+  the chat (a line in the agent's task prompt does not count). The reason is written to the attempt record
   in the field `override` and printed by `ladder.py report` as `override: ...`.
 
 A launch below the starting step is never refused. The hook denies a launch above the start with a message that names

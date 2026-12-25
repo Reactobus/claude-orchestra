@@ -217,7 +217,9 @@ def test_pre_denies_support_quality_below_13(env, capsys):
     assert "13" in _deny_reason(capsys)
 
 
-def test_pre_allows_support_quality_from_13(env, capsys):
+def test_pre_allows_support_quality_from_13(env, capsys, monkeypatch):
+    # a class missing from ladder.class_start starts at step 1 (0.10.62): this class starts at 13 by its own rule
+    monkeypatch.setattr(ladder, "CLASS_START", {"rust-port-ref": 2, "support-quality": 13})
     ladder.hook_pre(_agent_payload("LADDER: task=1 class=support-quality step=13", model="opus", effort="high"))
     assert capsys.readouterr().out == ""
 

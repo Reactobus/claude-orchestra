@@ -98,8 +98,9 @@ The scripts are not in your project, so run them with the full path, for example
    launches executors; it does not edit code itself.
 4. The orchestrator starts each executor as a background agent. The first line of the agent prompt is
    `LADDER: task=<id> class=docs step=3`, and the agent's `model` and `effort` must match step 3 (Haiku, high). A launch
-   without the line is refused by a hook, but only when the project sets `ladder.enforce` to `true` in
-   `.claude/orchestra.json` (the default is `false`: the ladder then only records the attempts).
+   without the line is refused by a hook. The check is on by default (`ladder.enforce`, since 0.10.62); to turn it off,
+   set `"ladder": {"enforce": false}` in `.claude/orchestra.json` (then the ladder only records the attempts).
+   A class not listed in `ladder.class_start` starts at step 1; `doctor` and the session start warn about missing starts.
 5. When an executor needs a build or a full test run, it goes through the queue:
    `bash "<plugin>/scripts/lockq.sh" run tests q 15 "full test run" -- make test`.
 

@@ -34,7 +34,7 @@
     "ladder_dir": "docs/ladder"
   },
   "ladder": {
-    "enforce": false,
+    "enforce": true,
     "classes_file": "docs/ladder/classes.md",
     "min_level": {},
     "class_start": {},

@@ -82,7 +82,7 @@ OVERRIDE_MIN = 20
 # `ask` (or, in bypassPermissions, a deny that sends the model to AskUserQuestion). Switch: ladder.ask_on_user_order.
 ASK_ON_ORDER = bool(_CFG.get("ladder.ask_on_user_order"))
 # Switch of the pre-launch checks (hook-pre): false - the ladder only counts attempts, it refuses no launch.
-# Default false, so a new user is not blocked; a project that uses the ladder sets ladder.enforce true.
+# Default true (0.10.62, task 893): an unset key means the check is on; only an explicit false turns it off.
 ENFORCE = bool(_CFG.get("ladder.enforce"))
 # permission modes where a PreToolUse `ask` opens a window (docs: bypassPermissions shows none for hook asks)
 ASK_MODES = ("default", "acceptEdits", "auto")
@@ -865,10 +865,12 @@ def _deny(reason):
                                   "permissionDecisionReason": reason}})
 
 
-HINT = ("This project enforces the model ladder (ladder.enforce in .claude/orchestra.json): a background executor is launched "
-        "with a `LADDER: task=<N> class=<id> step=<1-15>` line in the prompt and with model and effort. Example: "
-        "`LADDER: task=12 class=docs step=1` with model=haiku, effort=low. Foreground launches are not checked. "
-        "To turn the check off, set ladder.enforce to false. The step table: docs/model-ladder.md of the orchestra-kit plugin.")
+HINT = ("Refused: this background launch has no `LADDER:` line in the prompt. The ladder check is on by default "
+        "(ladder.enforce). Fix: add the first line of the prompt `LADDER: task=<N> class=<id> step=<1-15>` "
+        "(example: `LADDER: task=12 class=docs step=1`) and launch with the model and effort of that step "
+        "(step 1 is haiku low; the table of the 15 steps: docs/model-ladder.md in the orchestra-kit plugin). "
+        "Foreground launches are not checked. To switch the check off for this project, add to .claude/orchestra.json: "
+        "{\"ladder\": {\"enforce\": false}}.")
 
 
 EXEMPT_TASK_HINT = ("The agent type is exempt from the ladder, but the prompt names a task number, so the launch is checked "
@@ -1129,8 +1131,8 @@ def hook_pre(data):
         return _refuse(data, model, f"Class {cls} must be at step {MIN_LEVEL[cls]} or higher (project rule: ladder.min_level).")
     if lifted:
         return  # the owner's choice or explicit order lifts the class start too
-    start = CLASS_START.get(cls)
-    if start is not None and step > start:
+    start = CLASS_START.get(cls, 1)  # a class missing from ladder.class_start starts at step 1 (task 893)
+    if step > start:
         prompt = ti.get("prompt") or ""
         prev = _prev_record(prompt)
         if prev and prev.get("class") == cls and prev.get("outcome") == "escalated":
@@ -1144,8 +1146,10 @@ def hook_pre(data):
             how += f"; the LADDER-OVERRIDE reason is shorter than {OVERRIDE_MIN} characters"
         return _refuse(data, model, f"Class {cls} starts at step {start} (project rule: ladder.class_start); step {step} is above it "
                        f"and needs one of: (a) `prev=<attempt-id>` of an escalated attempt of this class in the prompt "
-                       f"(the new step may be higher than that attempt); (b) a line `LADDER-OVERRIDE: <reason of "
-                       f"{OVERRIDE_MIN}+ characters>` in the prompt. Now: {how}. Or launch at step {start}.")
+                       f"(the new step may be higher than that attempt); (b) the owner's override: the OWNER writes the line "
+                       f"`LADDER-OVERRIDE: <reason of {OVERRIDE_MIN}+ characters>` in their own message in the chat. "
+                       f"A line in the agent's task prompt does not count. Now: {how}. Or launch at step {start}. "
+                       f"To switch the whole check off, the project sets {{\"ladder\": {{\"enforce\": false}}}} in .claude/orchestra.json.")
 
 
 def _find_agent_id(obj):

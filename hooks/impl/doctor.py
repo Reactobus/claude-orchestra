@@ -136,6 +136,47 @@ def config_problems(plugin_root: Path, project_dir: Path) -> list[str]:
     return [f"orchestra.json: {m}" for m in errors + warnings]
 
 
+def ladder_problems(plugin_root: Path, project_dir: Path) -> list[str]:
+    """Warnings about the model ladder settings (task 893): the check is on by default, so a project with no
+    class starts or an explicit off switch must see it. Each line carries a ready JSON fragment for orchestra.json.
+    Fail-open: any error gives no warnings."""
+    try:
+        sys.path.insert(0, str(plugin_root / "hooks" / "impl"))
+        import config
+        cfg = config.load(project_dir)
+        out: list[str] = []
+        if cfg.get("ladder.enforce") is False:
+            out.append("ladder: ladder.enforce is false, so no launch is refused (only the attempts are counted). "
+                       "To turn the check on, set in .claude/orchestra.json: {\"ladder\": {\"enforce\": true}}")
+        classes_rel = str(cfg.get("ladder.classes_file") or "")
+        classes: list[str] = []
+        if classes_rel and (project_dir / classes_rel).is_file():
+            for line in (project_dir / classes_rel).read_text(encoding="utf-8").splitlines():
+                m = re.match(r"^- `([a-z0-9-]+)`\s*[-—:]\s*(.*)$", line)
+                if m:
+                    classes.append(m.group(1))
+        start = dict(cfg.get("ladder.class_start") or {})
+        if not start:
+            if classes:
+                block = ", ".join(f"\"{c}\": 1" for c in classes)
+                out.append("ladder: ladder.class_start is empty, so every class starts at step 1. To set starting steps, "
+                           f"add to .claude/orchestra.json: {{\"ladder\": {{\"class_start\": {{{block}}}}}}} "
+                           "(change the numbers per class)")
+            else:
+                out.append("ladder: ladder.class_start is empty, so every class starts at step 1. To set starting steps, "
+                           "add to .claude/orchestra.json: {\"ladder\": {\"class_start\": {\"<class>\": 1}}} "
+                           "(the classes are in ladder.classes_file)")
+        elif classes:
+            missing = [c for c in classes if c not in start]
+            if missing:
+                block = ", ".join(f"\"{c}\": 1" for c in missing)
+                out.append(f"ladder: classes not in ladder.class_start start at step 1: {', '.join(missing)}. "
+                           f"To set their starting steps, add to .claude/orchestra.json: {{\"ladder\": {{\"class_start\": {{{block}}}}}}}")
+        return out
+    except Exception:  # fail-open
+        return []
+
+
 AUTOUPDATE_README = "https://github.com/Reactobus/claude-orchestra#turn-on-auto-update"
 
 
@@ -223,7 +264,9 @@ def main() -> int:
         except Exception:
             pass
     try:
-        found = config_problems(plugin_root, project_dir) + find_conflicts(plugin_root, project_dir)
+        # ladder warnings once per session: not repeated after a compaction (the SessionStart source "compact")
+        ladder = [] if source == "compact" else ladder_problems(plugin_root, project_dir)
+        found = config_problems(plugin_root, project_dir) + ladder + find_conflicts(plugin_root, project_dir)
     except Exception as exc:  # fail-open: a failed check does not block the session
         if not hook_mode:
             print(f"doctor: check failed: {exc}", file=sys.stderr)

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.62
+
+- Model ladder (task 893): `ladder.enforce` is on by default. A project that never set the key was not checked at all; now an unset key means the check is on, and only an explicit `"ladder": {"enforce": false}` turns it off.
+- A class missing from `ladder.class_start` starts at step 1 (it was unlimited before).
+- Refusal texts say what to do: the `LADDER:` line to add and where the step table is; the `LADDER-OVERRIDE` line
+  is written by the owner in their own chat message (a line in the agent's prompt does not count); the switch-off JSON.
+- `doctor` (also at session start, once per session, not after a compaction) warns when `ladder.enforce` is false,
+  when `ladder.class_start` is empty, or when classes from `ladder.classes_file` are missing from it; each warning
+  carries a ready JSON fragment for `.claude/orchestra.json`.
+
 ## 0.10.61
 
 - In use (task 864): `in_use_guard.py` is off by default (`hooks.in_use_guard` = true switches it on); 0.10.60 shipped it on.
