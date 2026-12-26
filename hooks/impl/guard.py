@@ -553,6 +553,57 @@ def worktree_live(folder: str, minutes: float, now: float | None = None) -> str 
     return None
 
 
+WORKTREE_MODEL_EXT = ("stl", "obj", "3mf", "step", "stp", "lys", "lyt", "lymesh", "chitubox", "ctb", "fbx", "usdz",
+                      "usda", "usdc")
+
+
+def _worktree_list(folder: str) -> list[str]:
+    """Paths of `git worktree list` of the folder, the main working copy first; [] on any error."""
+    listing = _git_out(folder, "worktree", "list", "--porcelain")
+    if not listing:
+        return []
+    return [line[len("worktree "):].strip() for line in listing.decode("utf-8", "replace").splitlines()
+            if line.startswith("worktree ")]
+
+
+def _model_file_under(target: str, exts: list[str]) -> bool | None:
+    """True - a file with a model extension is at or under target; False - none; None - not readable (fail closed)."""
+    pattern = re.compile(r"\.(?:" + "|".join(re.escape(e) for e in exts) + r")$", re.I)
+    if os.path.isfile(target):
+        return bool(pattern.search(target))
+    errors: list[OSError] = []
+    for _dirpath, _dirs, names in os.walk(target, onerror=errors.append):
+        if any(pattern.search(name) for name in names):
+            return True
+    return None if errors else False
+
+
+def worktree_inner_allowed(cmd: str, cwd: str, cfg) -> bool:
+    """0.10.64 (task 676): a recursive delete of a folder INSIDE a linked working copy (`git worktree list` of cwd).
+    Allowed without a yes when: the target is strictly inside a linked copy (not the main copy, not the copy folder
+    itself, no `..`, no variables - deletion.recursive_allowed), no file with a model extension is at or under it, and
+    the copy is not live (worktree_live, guard.live_copy_minutes: the in-use check). Any error - False (the block stays)."""
+    try:
+        copies = _worktree_list(cwd)
+        if len(copies) < 2:
+            return False
+        linked = [c.replace("\\", "/").rstrip("/") for c in copies[1:]]  # copies[0] is the main working copy
+        if not deletion.recursive_allowed(cmd, [c + "/" for c in linked]):
+            return False
+        exts = list(WORKTREE_MODEL_EXT) + [str(e).strip().lstrip(".") for e in (cfg.get("hooks.model_extensions") or [])]
+        for match in deletion.PATH_RE.finditer(cmd):
+            path = next(p for p in match.groups() if p)
+            norm = deletion.GITBASH_RE.sub(lambda m: m.group(1) + ":/", path.replace("\\", "/"))
+            copy = next((c for c in linked if norm.lower().startswith(c.lower() + "/")), None)
+            if copy is None or worktree_live(copy, cfg.get("guard.live_copy_minutes")) is not None:
+                return False
+            if _model_file_under(norm, exts) is not False:
+                return False
+        return True
+    except Exception:
+        return False
+
+
 def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None, reasons: list[str] | None = None) -> list[str] | None:
     """The objects the owner's yes must name for the git operations of this command. Each git stage runs in its own
     folder (the folder of the session, moved by `cd`/`pushd`/`Set-Location` before it in this command, and by `-C`).
@@ -1180,6 +1231,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
         # 0.10.52: one agent test folder of hooks.agent_test_dirs (`<N>` = one folder name): no yes (task 676)
         if not recursive_ok:
             recursive_ok = deletion.agent_test_allowed(cmd, list(cfg.get("hooks.agent_test_dirs") or []))
+        # 0.10.64 (task 676): a folder inside a linked working copy - no model file, the copy not live: no yes
+        if not recursive_ok:
+            recursive_ok = worktree_inner_allowed(cmd, cwd or os.getcwd(), cfg)
         if not recursive_ok and marker:
             named = _delete_args(pipes)
             recursive_ok = bool(named) and owner_approval.approved(payload, cfg, named)

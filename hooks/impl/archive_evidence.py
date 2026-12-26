@@ -83,13 +83,25 @@ def branch_archived(cfg, repo: str, branch: str) -> bool:
     return _saved(_git_bytes(repo, "diff", f"origin/main...{branch}", "--binary", "--no-color"), cfg)
 
 
+def page_check_profile(name: str) -> bool:
+    """0.10.64 (task 676): a browser profile of the page check, `page-check-<id>/Default/...`, inside the copy's
+    `output/` or a folder named by a flag (`--port`). It is the agent's own test profile, not the owner's secret:
+    it is not archived and goes with the copy (the removal is written to the journal by the script)."""
+    parts = name.replace("\\", "/").split("/")
+    if len(parts) < 3 or parts[0] not in ("output", "--port"):
+        return False
+    folders = [p.lower() for p in parts[:-1]]
+    return any(p.startswith("page-check") for p in folders) and "default" in folders
+
+
 def _untracked(folder: str) -> list[str] | None:
-    """Untracked, not ignored files of the folder (relative names); None on any error (fail closed)."""
+    """Untracked, not ignored files of the folder (relative names) without the page-check profiles (0.10.64);
+    None on any error (fail closed)."""
     raw = _git_bytes(folder, "ls-files", "--others", "--exclude-standard", "-z")
     if raw is None:
         return None
     try:
-        return [n.decode("utf-8") for n in raw.split(b"\0") if n]
+        return [n.decode("utf-8") for n in raw.split(b"\0") if n and not page_check_profile(n.decode("utf-8"))]
     except UnicodeDecodeError:
         return None
 
@@ -181,7 +193,7 @@ def save_worktree(cfg, folder: str) -> tuple[bool, str]:
     if patch is None:
         return False, "git diff failed: the folder is not saved"
     if not patch and not untracked:
-        return True, "clean copy: nothing to save"
+        return True, "clean copy: nothing to save" + _profiles_note(folder)
     store.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(folder).name) + "-" + stamp
@@ -205,7 +217,18 @@ def save_worktree(cfg, folder: str) -> tuple[bool, str]:
         return False, f"archive write failed: {exc}"
     if not worktree_archived(cfg, folder):
         return False, "archive written but not confirmed by the check: the folder is kept"
-    return True, f"saved: {len(untracked)} untracked files, patch {len(patch)} bytes, manifest {base}{MANIFEST_SUFFIX}"
+    return True, (f"saved: {len(untracked)} untracked files, patch {len(patch)} bytes, manifest {base}{MANIFEST_SUFFIX}"
+                  + _profiles_note(folder))
+
+
+def _profiles_note(folder: str) -> str:
+    """0.10.64: the page-check profiles that are not archived and go with the copy (journal line of the script)."""
+    raw = _git_bytes(folder, "ls-files", "--others", "--exclude-standard", "-z") or b""
+    names = [n.decode("utf-8", "replace") for n in raw.split(b"\0") if n]
+    profiles = [n for n in names if page_check_profile(n)]
+    if not profiles:
+        return ""
+    return f"; page-check profiles not archived, removed with the copy: {len(profiles)} files"
 
 
 def _cli(argv: list[str]) -> int:

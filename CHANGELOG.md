@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.64
+
+- Task 676: the agent clears its own linked working copies without a yes. A recursive delete (`rm -rf`,
+  `Remove-Item -Recurse`) of a folder strictly inside a copy listed by `git worktree list` is allowed when no file with
+  a model extension is at or under it and the copy is not live (guard.worktree_live, guard.live_copy_minutes). The main
+  copy, the copy folder itself, a path outside every copy and a copy holding a model file are still refused
+  (guard.worktree_inner_allowed).
+- Task 676: a browser profile of the page check (`page-check-<id>/Default/...` inside the copy's `output/` or in a
+  folder named by a flag such as `--port`) is not a secret. `archive_evidence` does not archive it; it goes with the copy
+  on `git worktree remove --force`, and the script's journal line says how many files went that way.
+- Task 676: `tar`, `robocopy` and `xcopy` with a model file are refused (checked, no change needed). A `cp` or
+  `Copy-Item` of a model file as a source stays allowed: it reads the file (test_guard_entry).
+
 ## 0.10.63
 
 - Task 676: a compound command whose extra parts are harmless (`cd` into the repository, `date`, `echo`, `| tail`,
