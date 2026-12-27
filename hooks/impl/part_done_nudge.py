@@ -21,8 +21,11 @@ from pathlib import Path
 import config
 import transcript
 
-PUSH_MAIN_RE = re.compile(r"\bgit\s+push\b.*(\bmain\b|:main\b|HEAD:main\b)")
-PUSHED_RE = re.compile(r"->\s*main\b")
+def push_res(cfg) -> tuple[re.Pattern, re.Pattern]:
+    """0.10.66 (task 910): patterns of a push to the project's work branch (git.work_branch; main by default):
+    (the push command, the push output)."""
+    name = re.escape(config.work_branch(cfg))
+    return (re.compile(rf"\bgit\s+push\b.*(\b{name}\b|:{name}\b|HEAD:{name}\b)"), re.compile(rf"->\s*{name}\b"))
 FAIL_RE = re.compile(r"rejected|error|fatal|failed", re.IGNORECASE)
 DEFAULT_WARN_TOKENS = 300000
 
@@ -57,10 +60,10 @@ def decide(data: dict, cfg=None) -> dict | None:
     if data.get("tool_name") not in ("Bash", "PowerShell"):
         return None
     cmd = (data.get("tool_input") or {}).get("command") or ""
-    if not isinstance(cmd, str) or not PUSH_MAIN_RE.search(cmd):
+    if not isinstance(cmd, str) or not push_res(cfg)[0].search(cmd):
         return None
     out = _response_text(data.get("tool_response"))
-    if not PUSHED_RE.search(out) or FAIL_RE.search(out):
+    if not push_res(cfg)[1].search(out) or FAIL_RE.search(out):
         return None
     ctx = transcript.last_context_tokens(_transcript(data))
     if ctx is None or ctx <= _warn_tokens(cfg):

@@ -30,6 +30,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import config  # noqa: E402  (work branch name: a branch merged into it counts as merged, 0.10.66)
 import cmdparse  # noqa: E402  (linear tokenizer: words, quotes, wrappers)
 import deletion  # noqa: E402  (deletion rules: remote:, masks, own test-file registry)
 import shell_repo_writes  # noqa: E402  (shell writes into tracked git files; guard.shell_repo_writes)
@@ -221,7 +222,11 @@ RESTORE_ALL = (".", "./", "--")
 GIT_REVERT = "revert of all uncommitted changes"  # git_findings text for checkout/restore of `.`
 
 
-def _journal_in_main(branch: str, base: str, cwd: str) -> bool:
+MAIN_REF = "origin/main"  # 0.10.66: the default merged-into ref; the work branch is the second one (config.merge_bases)
+MAIN_REFS = ("origin/main",)
+
+
+def _journal_in_main(branch: str, base: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """0.10.59 (task 676): the branch has no code change, only journal changes (Tasks/, output/). Such a branch is
     merged only when origin/main holds each of those files in the same form (same content, or absent when the branch
     deleted it). Otherwise the branch's work is not in main: False. No change at all - True. Any git error - False."""
@@ -235,16 +240,16 @@ def _journal_in_main(branch: str, base: str, cwd: str) -> bool:
         return False
     if not files:
         return True
-    same = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "--quiet", branch, "origin/main", "--", *files],
+    same = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "--quiet", branch, ref, "--", *files],
                           capture_output=True, timeout=10)
     return same.returncode == 0
 
 
-def _squash_merged(branch: str, cwd: str) -> bool:
+def _squash_merged(branch: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """True when the branch's changes are in origin/main as content (a squash merge): for each file the branch changed
     against its merge-base with origin/main, the file in origin/main equals the file at the branch's end (a file the
     branch deleted must be absent there too). No changed files - True. Any error - False (fail closed)."""
-    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"],
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, ref],
                           capture_output=True, text=True, timeout=10)
     if base.returncode != 0 or not base.stdout.strip():
         return False
@@ -258,8 +263,8 @@ def _squash_merged(branch: str, cwd: str) -> bool:
     except UnicodeDecodeError:
         return False
     if not files:
-        return _journal_in_main(branch, base.stdout.strip(), cwd)
-    same = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "--quiet", branch, "origin/main", "--", *files],
+        return _journal_in_main(branch, base.stdout.strip(), cwd, ref)
+    same = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "--quiet", branch, ref, "--", *files],
                           capture_output=True, timeout=10)
     return same.returncode == 0
 
@@ -279,12 +284,12 @@ def _patch_ids(data: bytes, cwd: str) -> list[str] | None:
     return [line.split()[0] for line in done.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
 
 
-def _squash_patch_merged(branch: str, cwd: str) -> bool:
+def _squash_patch_merged(branch: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """True when one commit of origin/main carries the branch's whole change as the same patch (its patch-id equals the
     patch-id of `git diff <merge-base> <branch>`). It works after main moved on: the squash commit keeps its patch
     even when later commits changed the same files. Only the commits since the merge-base are read (the newest
     PATCH_LOG_LIMIT). Empty branch diff, no merge-base, or any git error - False (fail closed)."""
-    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"],
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, ref],
                           capture_output=True, text=True, timeout=10)
     if base.returncode != 0 or not base.stdout.strip():
         return False
@@ -297,7 +302,7 @@ def _squash_patch_merged(branch: str, cwd: str) -> bool:
     if not mine or len(mine) != 1:
         return False
     log = subprocess.run(["git", "-C", cwd, "log", "-p", "--no-merges", "--no-color", "--no-ext-diff",
-                          "-n", PATCH_LOG_LIMIT, "origin/main", f"^{start}", *CODE_PATHS],
+                          "-n", PATCH_LOG_LIMIT, ref, f"^{start}", *CODE_PATHS],
                          capture_output=True, timeout=20)
     if log.returncode != 0:
         return False
@@ -305,10 +310,10 @@ def _squash_patch_merged(branch: str, cwd: str) -> bool:
     return mine[0] in theirs
 
 
-def _all_cherry_in_origin(branch: str, cwd: str) -> bool:
+def _all_cherry_in_origin(branch: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """`git cherry origin/main <branch>`: at least one commit, and every line marked `-` (each commit's patch is in
     origin/main already). A `+` line - that commit is not there."""
-    done = subprocess.run(["git", "-C", cwd, "cherry", "origin/main", branch], capture_output=True, text=True, timeout=10)
+    done = subprocess.run(["git", "-C", cwd, "cherry", ref, branch], capture_output=True, text=True, timeout=10)
     if done.returncode != 0:
         return False
     marks = [line.split()[0] for line in done.stdout.splitlines() if line.strip()]
@@ -321,13 +326,13 @@ def _task_number(branch: str) -> str | None:
     return found.group(1) if found else None
 
 
-def _task_in_main_since(branch: str, base: str, cwd: str) -> bool:
+def _task_in_main_since(branch: str, base: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """0.10.52: the branch's task number is in a commit message of origin/main made after the merge-base (the squash
     commit names its task: `(706 ch3a, 0.325.6)`). No number in the branch name - False."""
     number = _task_number(branch)
     if not number:
         return False
-    log = subprocess.run(["git", "-C", cwd, "log", "--format=%B%x00", "-n", PATCH_LOG_LIMIT, "origin/main", f"^{base}"],
+    log = subprocess.run(["git", "-C", cwd, "log", "--format=%B%x00", "-n", PATCH_LOG_LIMIT, ref, f"^{base}"],
                          capture_output=True, timeout=20)
     if log.returncode != 0:
         return False
@@ -343,7 +348,7 @@ def _file_lines(cwd: str, rev: str, path: str) -> list[str] | None:
     return done.stdout.decode("utf-8").split("\n")
 
 
-def _content_in_main(branch: str, base: str, cwd: str) -> bool:
+def _content_in_main(branch: str, base: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """0.10.52: every change of the branch (against its merge-base) is in origin/main as content, although the main
     file may hold more (a squash merge with other work, a version bump, CHANGELOG). Per file: each added line occurs in
     origin/main at least as often as the branch adds it; each removed line occurs there no more than the base keeps it
@@ -355,7 +360,7 @@ def _content_in_main(branch: str, base: str, cwd: str) -> bool:
         return False
     files = [f.decode("utf-8") for f in names.stdout.split(b"\0") if f]
     if not files:
-        return _journal_in_main(branch, base, cwd)
+        return _journal_in_main(branch, base, cwd, ref)
     for path in files:
         diff = subprocess.run(["git", "-C", cwd, "--literal-pathspecs", "diff", "-U0", "--no-color", "--no-ext-diff",
                                "--no-renames", base, branch, "--", path], capture_output=True, timeout=20)
@@ -371,7 +376,7 @@ def _content_in_main(branch: str, base: str, cwd: str) -> bool:
                 added.append(line[1:])
             elif in_hunk and line.startswith("-"):
                 removed.append(line[1:])
-        main_lines = _file_lines(cwd, "origin/main", path)
+        main_lines = _file_lines(cwd, ref, path)
         if main_lines is None:
             if _file_lines(cwd, branch, path) is not None:
                 return False  # the branch has the file, origin/main does not
@@ -386,36 +391,42 @@ def _content_in_main(branch: str, base: str, cwd: str) -> bool:
     return True
 
 
-def _merged_into_origin(branch: str, cwd: str) -> bool:
-    """True when the branch is in origin/main: it is an ancestor, or every commit of it is there as the same patch
-    (git cherry), or its changes are there as content (a squash merge, see _squash_merged), or one commit of
-    origin/main has the same patch (_squash_patch_merged, 0.10.48). Any git error - False (the branch is not known to
-    be merged, so the owner's yes is needed). The commit message is not read: a task number in it proves nothing."""
+def _merged_into_origin(branch: str, cwd: str, refs: tuple[str, ...] = MAIN_REFS) -> bool:
+    """True when the branch is in one of the refs (origin/main, and the project's work branch, 0.10.66): it is an
+    ancestor, or every commit of it is there as the same patch (git cherry), or its changes are there as content (a
+    squash merge, see _squash_merged), or one commit of the ref has the same patch (_squash_patch_merged, 0.10.48).
+    Any git error - False (the branch is not known to be merged, so the owner's yes is needed). The commit message is
+    not read: a task number in it proves nothing."""
     if not branch or branch.startswith("-"):
         return False
     try:
-        if subprocess.run(["git", "-C", cwd, "merge-base", "--is-ancestor", branch, "origin/main"],
-                          capture_output=True, timeout=10).returncode == 0:
-            return True
-        if _all_cherry_in_origin(branch, cwd):
-            return True
-        if _squash_merged(branch, cwd):
-            return True
-        if _squash_patch_merged(branch, cwd):
-            return True
-        return _task_and_content_in_main(branch, cwd)
+        return any(_merged_into_ref(branch, cwd, ref) for ref in refs)
     except Exception:
         return False
 
 
-def _task_and_content_in_main(branch: str, cwd: str) -> bool:
+def _merged_into_ref(branch: str, cwd: str, ref: str) -> bool:
+    """0.10.66: the checks of _merged_into_origin against one ref."""
+    if subprocess.run(["git", "-C", cwd, "merge-base", "--is-ancestor", branch, ref],
+                      capture_output=True, timeout=10).returncode == 0:
+        return True
+    if _all_cherry_in_origin(branch, cwd, ref):
+        return True
+    if _squash_merged(branch, cwd, ref):
+        return True
+    if _squash_patch_merged(branch, cwd, ref):
+        return True
+    return _task_and_content_in_main(branch, cwd, ref)
+
+
+def _task_and_content_in_main(branch: str, cwd: str, ref: str = MAIN_REF) -> bool:
     """0.10.52 (task 676): a squash-merged branch whose squash commit has other work too (the patch-id differs): the
     task number is in origin/main's log after the merge-base AND every change of the branch is in origin/main."""
-    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, "origin/main"], capture_output=True, text=True, timeout=10)
+    base = subprocess.run(["git", "-C", cwd, "merge-base", branch, ref], capture_output=True, text=True, timeout=10)
     if base.returncode != 0 or not base.stdout.strip():
         return False
     start = base.stdout.strip()
-    return _task_in_main_since(branch, start, cwd) and _content_in_main(branch, start, cwd)
+    return _task_in_main_since(branch, start, cwd, ref) and _content_in_main(branch, start, cwd, ref)
 
 
 CD_NAMES = {"cd", "chdir", "pushd", "set-location", "sl", "push-location"}
@@ -476,10 +487,10 @@ def _main_head(folder: str) -> str | None:
     return head.decode("ascii", "replace").strip() if head else None
 
 
-def _nothing_to_lose(folder: str) -> bool | None:
+def _nothing_to_lose(folder: str, refs: tuple[str, ...] = MAIN_REFS) -> bool | None:
     """0.10.53: True when the copy holds nothing that a remove would lose: no change against HEAD, no untracked
-    (not ignored) file, and HEAD is an ancestor of origin/main (the main working copy's HEAD when there is no
-    origin/main). False - something to lose. None - unknown (a git error): the caller refuses."""
+    (not ignored) file, and HEAD is an ancestor of one of the refs (origin/main, the work branch: 0.10.66; the main
+    working copy's HEAD when there is no origin/main). False - something to lose. None - unknown (a git error)."""
     try:
         diff = subprocess.run(["git", "-C", folder, "diff", "HEAD", "--quiet", *CODE_PATHS], capture_output=True,
                               timeout=GIT_LIVE_TIMEOUT)
@@ -495,28 +506,31 @@ def _nothing_to_lose(folder: str) -> bool | None:
         return None
     if untracked:
         return False
-    ref = "origin/main"
-    if _git_out(folder, "rev-parse", "--verify", "-q", "origin/main^{commit}") is None:
-        ref = _main_head(folder)
-        if ref is None:
+    present = [r for r in refs if _git_out(folder, "rev-parse", "--verify", "-q", f"{r}^{{commit}}") is not None]
+    if not present:
+        head = _main_head(folder)
+        if head is None:
             return None
-    try:
-        ancestor = subprocess.run(["git", "-C", folder, "merge-base", "--is-ancestor", "HEAD", ref],
-                                  capture_output=True, timeout=GIT_LIVE_TIMEOUT)
-    except Exception:
-        return None
-    if ancestor.returncode == 0:
-        return True
-    if ancestor.returncode != 1:
-        return None
+        present = [head]
+    for ref in present:
+        try:
+            ancestor = subprocess.run(["git", "-C", folder, "merge-base", "--is-ancestor", "HEAD", ref],
+                                      capture_output=True, timeout=GIT_LIVE_TIMEOUT)
+        except Exception:
+            return None
+        if ancestor.returncode == 0:
+            return True
+        if ancestor.returncode != 1:
+            return None
     # 0.10.59 (task 676): a squash-merged branch is not an ancestor of origin/main, but its copy holds nothing new
     branch = _git_out(folder, "symbolic-ref", "-q", "--short", "HEAD")
     if not branch or not branch.strip():
         return False  # detached and not an ancestor: the commits are not in main
-    return _merged_into_origin(branch.decode("utf-8", "replace").strip(), folder)
+    return _merged_into_origin(branch.decode("utf-8", "replace").strip(), folder, refs)
 
 
-def worktree_live(folder: str, minutes: float, now: float | None = None) -> str | None:
+def worktree_live(folder: str, minutes: float, now: float | None = None,
+                  refs: tuple[str, ...] = MAIN_REFS) -> str | None:
     """0.10.53 (task 676): None when a remove of the copy is allowed without a yes; otherwise the refusal text.
     Nothing to lose (see _nothing_to_lose) - None. Otherwise the copy is live when a file of its tracked or untracked
     (not ignored) files, as `git ls-files -c -o --exclude-standard` lists them, changed no earlier than `minutes` ago.
@@ -526,7 +540,7 @@ def worktree_live(folder: str, minutes: float, now: float | None = None) -> str 
     limit = now - float(minutes) * 60
     if not os.path.isdir(folder):
         return f"the copy {folder} cannot be read (not a folder): refused"
-    nothing = _nothing_to_lose(folder)
+    nothing = _nothing_to_lose(folder, refs)
     if nothing is None:
         return f"the copy {folder} cannot be checked (git error): refused"
     if nothing:
@@ -595,7 +609,8 @@ def worktree_inner_allowed(cmd: str, cwd: str, cfg) -> bool:
             path = next(p for p in match.groups() if p)
             norm = deletion.GITBASH_RE.sub(lambda m: m.group(1) + ":/", path.replace("\\", "/"))
             copy = next((c for c in linked if norm.lower().startswith(c.lower() + "/")), None)
-            if copy is None or worktree_live(copy, cfg.get("guard.live_copy_minutes")) is not None:
+            refs = config.merge_bases(cfg)  # 0.10.66: origin/main and the work branch
+            if copy is None or worktree_live(copy, cfg.get("guard.live_copy_minutes"), refs=refs) is not None:
                 return False
             if _model_file_under(norm, exts) is not False:
                 return False
@@ -608,12 +623,13 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None, reasons: list[str] | 
     """The objects the owner's yes must name for the git operations of this command. Each git stage runs in its own
     folder (the folder of the session, moved by `cd`/`pushd`/`Set-Location` before it in this command, and by `-C`).
     The names are the object and that folder: [branch, folder], [stash@{N}, folder], [folder]. [] - only branches
-    merged into origin/main are deleted (no yes needed). None - never lifted: reset --hard, rebase, force push,
+    merged into origin/main or the work branch (0.10.66) are deleted (no yes needed). None - never lifted: reset --hard, rebase, force push,
     clean -f, stash clear, filter-branch, an alias, `restore :/` or a pathspec other than `.`, `checkout --force`,
     a stash drop without an exact stash@{N}, a folder that cannot be told (variable, substitution, subshell), or any
     git operation this function does not know. A stash drop and a `worktree remove --force` need no yes when the
     work is saved in the archive as the same patch (archive_evidence.py, cfg needed); without it they name the object."""
     names: list[str] = []
+    refs = config.merge_bases(cfg) if cfg is not None else MAIN_REFS  # 0.10.66: origin/main and the work branch
     folder: str | None = cwd
     in_subshell = "(" in raw_cmd or ")" in raw_cmd  # `(cd x) && git ...`: the cd is not kept after the subshell
     for pipe in pipes:
@@ -647,9 +663,9 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None, reasons: list[str] | 
                 if not branches:
                     return None
                 for b in branches:
-                    if _merged_into_origin(b, here):
+                    if _merged_into_origin(b, here, refs):
                         continue
-                    if cfg is not None and archive_evidence.branch_archived(cfg, here, b):
+                    if cfg is not None and archive_evidence.branch_archived(cfg, here, b, refs):
                         continue  # the whole change is saved in the archive as the same patch
                     if cfg is not None and archive_evidence.branch_bundled(cfg, here, b):
                         continue  # 0.10.48: the archive holds a verified git bundle at the branch's current tip
@@ -672,7 +688,7 @@ def git_lift(pipes, cwd: str, raw_cmd: str = "", cfg=None, reasons: list[str] | 
                     return None
                 # 0.10.53 (task 676): a live copy needs the owner's yes naming the folder; the archive does not lift it
                 minutes = cfg.get("guard.live_copy_minutes") if cfg is not None else 30
-                why = worktree_live(target, minutes)
+                why = worktree_live(target, minutes, refs=refs)
                 if why is not None:
                     if reasons is not None:
                         reasons.append(why)
@@ -1210,8 +1226,9 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                              "changes of the folder. A branch not merged into origin/main needs no yes when the archive "
                              "holds its verified bundle at the current tip: run `bash scripts/branch_archive.sh <branch>` "
                              "of the orchestra-kit plugin first (0.10.55). "
-                             "Clean-up of a branch merged into origin/main needs no yes (a squash "
-                             "merge is recognised by the file contents; the check uses the local origin/main, so run "
+                             "Clean-up of a branch merged into origin/main or into the project's work branch (git.work_branch) "
+                             "needs no yes (a squash "
+                             "merge is recognised by the file contents; the check uses the local refs, so run "
                              "`git fetch` first if the merge is recent).")
             lifted = lifted or bool(needs)
         else:

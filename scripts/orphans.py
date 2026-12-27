@@ -93,6 +93,9 @@ class Ctx:
         self.orch = main / _CFG.get("paths.state_dir")
         self.ts = now.timestamp()
         self.base = default_base(main)
+        from config import work_branch  # 0.10.66 (task 910): the project's work branch, a second merged-into ref
+        work = work_branch(_CFG)
+        self.work = "" if work == "main" else f"origin/{work}"
 
     def age_min(self, unix: float) -> float:
         return (self.ts - unix) / 60
@@ -228,16 +231,26 @@ def load_ignore(ctx: Ctx) -> list[str]:
             if s.strip() and not s.strip().startswith("#")]
 
 
-def unmerged_branches(ctx: Ctx) -> list[tuple[str, int, str]]:
+def _no_merged(ctx: Ctx, ref: str) -> list[tuple[str, int, str]]:
     fmt = "%(refname:short)\t%(committerdate:unix)\t%(subject)"
-    out = git(ctx.main, "for-each-ref", f"--no-merged={ctx.base}", "refs/remotes/origin", f"--format={fmt}")
+    out = git(ctx.main, "for-each-ref", f"--no-merged={ref}", "refs/remotes/origin", f"--format={fmt}")
     res = []
     for line in out.splitlines():
         name, _, rest = line.partition("\t")
         ts, _, subj = rest.partition("\t")
-        if name in ("origin", "origin/HEAD", ctx.base) or not ts.isdigit():
+        if name in ("origin", "origin/HEAD", ctx.base, ctx.work) or not ts.isdigit():
             continue
         res.append((name, int(ts), subj))
+    return res
+
+
+def unmerged_branches(ctx: Ctx) -> list[tuple[str, int, str]]:
+    """Origin branches merged into neither the base nor the work branch (0.10.66: a branch merged into the work
+    branch counts as merged for the project)."""
+    res = _no_merged(ctx, ctx.base)
+    if ctx.work:
+        kept = {name for name, _ts, _subj in _no_merged(ctx, ctx.work)}
+        res = [row for row in res if row[0] in kept]
     return res
 
 

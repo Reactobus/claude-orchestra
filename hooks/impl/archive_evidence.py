@@ -77,12 +77,13 @@ def stash_archived(cfg, repo: str, ref: str) -> bool:
     return _saved(_git_bytes(repo, "stash", "show", "-p", "--include-untracked", ref), cfg)
 
 
-def branch_archived(cfg, repo: str, branch: str) -> bool:
-    """True when the archive holds the whole change of the branch (`git diff origin/main...<branch> --binary`) as the
-    same bytes. Used for `git branch -D` of a branch that is not merged into origin/main (0.10.44)."""
+def branch_archived(cfg, repo: str, branch: str, refs: tuple[str, ...] = ("origin/main",)) -> bool:
+    """True when the archive holds the whole change of the branch (`git diff <ref>...<branch> --binary`, for each ref:
+    origin/main and the work branch, 0.10.66) as the same bytes. Used for `git branch -D` of a branch that is not
+    merged into the refs (0.10.44)."""
     if not branch or branch.startswith("-"):
         return False
-    return _saved(_git_bytes(repo, "diff", f"origin/main...{branch}", "--binary", "--no-color"), cfg)
+    return any(_saved(_git_bytes(repo, "diff", f"{ref}...{branch}", "--binary", "--no-color"), cfg) for ref in refs)
 
 
 def page_check_profile(name: str) -> bool:
@@ -456,7 +457,7 @@ def _cli(argv: list[str]) -> int:
         return 0 if ok else 3
     if argv[0] == "live":
         import guard  # noqa: E402  (the rule lives in guard.py; imported here, not at module load: guard imports this module)
-        why = guard.worktree_live(argv[1], cfg.get("guard.live_copy_minutes"))
+        why = guard.worktree_live(argv[1], cfg.get("guard.live_copy_minutes"), refs=config.merge_bases(cfg))
         if why is None:
             print("not live")
             return 0

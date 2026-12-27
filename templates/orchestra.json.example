@@ -33,6 +33,7 @@
     "errors_dir": ".claude/errors",
     "ladder_dir": "docs/ladder"
   },
+  "git": {"work_branch": "", "work_branch_file": ""},
   "ladder": {
     "enforce": true,
     "classes_file": "docs/ladder/classes.md",

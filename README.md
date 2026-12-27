@@ -518,6 +518,10 @@ A reboot or shutdown of a host over ssh is refused like the other disk and reboo
 `Restart-Computer`, `Stop-Computer`) to that listed host is lifted by the owner's yes in chat that names the address.
 A local shutdown, a host outside the list, a second command in the same line and disk operations stay refused.
 
+A branch merged into `origin/main` or into the project's work branch counts as merged: its clean-up needs no yes.
+The work branch is `git.work_branch` (a name), else the first line of `git.work_branch_file`, else `branch.txt` next to
+`paths.board` when that file exists; a missing, empty or malformed name means `main` (0.10.66).
+
 Work saved in the project archive needs no yes (`archive_evidence.py`, folder `guard.archive_dir`, default
 `output/archive`, relative to the project; untracked files of a copy above `guard.archive_max_mb`, default 200 MB, are not
 archived). `git stash drop stash@{N}` is allowed when an archive file holds the same

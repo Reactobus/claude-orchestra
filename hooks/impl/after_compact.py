@@ -50,6 +50,8 @@ def agent_lines(cfg, now: float | None = None) -> list[str]:
 
 
 def steps(cfg) -> str:
+    from config import work_branch  # 0.10.66: the work branch is a merged-into ref too
+    work = work_branch(cfg)
     board = cfg.get("paths.board")
     state = cfg.get("paths.state_dir")
     return f"""CONTEXT WAS JUST COMPACTED. Before answering or waiting, restore your working state.
@@ -63,7 +65,8 @@ If you are the orchestrator (main session, handing tasks to agents):
    and reminders of cloud runs.
 4. Notifications that arrived during compaction: process every agent "completed" (merge, clean up, reply),
    not only the last one. `bash "<plugin>/scripts/lockq.sh" status` shows who holds slots and whom the watcher killed.
-5. Agent branches not merged into main: `git fetch -q origin && git branch -r --no-merged origin/main`.
+5. Agent branches not merged into main or into the work branch {work}: `git fetch -q origin && git branch -r --no-merged origin/main`
+   and `git branch -r --no-merged origin/{work}`.
 6. Tell the user in one line: what was restored, what was found abandoned; for every task - agent and model.
 
 If you are an executor: open your task checklist, the "Where we stopped" block, and continue from it;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.66
+
+- A project's work branch is a second merged-into ref next to `origin/main`. Settings: `git.work_branch` (a name) and
+  `git.work_branch_file` (a file whose first line is the name); without them, `branch.txt` next to `paths.board` is
+  read when it exists. A missing, empty or malformed name (not `[A-Za-z0-9._/-]`, a leading dash, `..`) means `main`.
+  A branch merged into either ref counts as merged: its clean-up needs no yes (`guard.git_lift`, `worktree_live`,
+  `_nothing_to_lose`, `archive_evidence.branch_archived`). The other checks are unchanged: force push, `reset --hard`
+  and the other refused operations are refused as before. `orphans.py` and `stale_stop` list an origin branch only when
+  it is merged into neither ref; `part_done_nudge` also recognises a push to the work branch; the compaction text names
+  both refs.
+
 ## 0.10.65
 
 - Task 676 (review): `scripts/worktree_remove.sh` refuses (exit 5, before any step) a folder that is the main copy

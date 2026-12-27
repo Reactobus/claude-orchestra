@@ -89,7 +89,8 @@ def branch_items(main: Path, now: datetime, board_text: str, ignore: list[str], 
         lines = [ln for ln in board if short in ln]
         if live_on_board(lines, live_ids):
             continue
-        out.append(f"branch {name}: not merged into {ctx.base}, no live agent on the board, not in orphans-ignore.txt")
+        into = " or ".join(x for x in (ctx.base, ctx.work) if x)  # 0.10.66: the work branch counts too
+        out.append(f"branch {name}: not merged into {into}, no live agent on the board, not in orphans-ignore.txt")
     return out
 
 

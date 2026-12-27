@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -35,6 +36,8 @@ DEFAULTS: dict[str, Any] = {
     "paths.board": "output/orchestrator/board.md",
     "paths.tasks_dir": "Tasks",
     "paths.task_registry": "Tasks/README.md",
+    "git.work_branch": "",                   # 0.10.66 (task 910): name of the project's work branch (merged into it counts as merged, like origin/main); empty - the file below, then branch.txt next to paths.board; invalid - main
+    "git.work_branch_file": "",              # 0.10.66: file whose first line is the work branch name; empty - branch.txt next to paths.board when it exists
     "paths.errors_dir": ".claude/errors",
     "paths.ladder_dir": "docs/ladder",
     "ladder.classes_file": "docs/ladder/classes.md",
@@ -181,6 +184,40 @@ OPT_IN_HOOKS = (
 )
 for _name in OPT_IN_HOOKS:
     DEFAULTS[f"hooks.{_name}"] = False
+
+
+DEFAULT_BRANCH = "main"
+WORK_BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def work_branch(cfg: Config | None) -> str:
+    """0.10.66 (task 910): the project's work branch name, the second base of the merged check next to origin/main.
+    Order: git.work_branch; else the first line of git.work_branch_file (relative - from the project); else branch.txt
+    next to paths.board when that file exists. A missing file, an empty value, a name with spaces or other characters
+    outside [A-Za-z0-9._/-], a leading dash or `..` - DEFAULT_BRANCH (main). Never raises."""
+    if cfg is None:
+        return DEFAULT_BRANCH
+    try:
+        name = str(cfg.get("git.work_branch") or "").strip()
+        if not name:
+            if str(cfg.get("git.work_branch_file") or "").strip():
+                path = cfg.path("git.work_branch_file")
+            else:
+                path = cfg.path("paths.board").parent / "branch.txt"
+            if path.is_file():
+                lines = path.read_text(encoding="utf-8").splitlines()
+                name = lines[0].strip() if lines else ""
+    except Exception:
+        return DEFAULT_BRANCH
+    if not name or name.startswith("-") or ".." in name or not WORK_BRANCH_RE.match(name):
+        return DEFAULT_BRANCH
+    return name
+
+
+def merge_bases(cfg: Config | None) -> tuple[str, ...]:
+    """0.10.66: the refs a branch may be merged into: origin/main, and origin/<work branch> when it is not main."""
+    work = work_branch(cfg)
+    return ("origin/main",) if work == DEFAULT_BRANCH else ("origin/main", f"origin/{work}")
 
 
 class ConfigError(Exception):
