@@ -3,7 +3,8 @@
 
 archive_evidence.save_worktree writes the tracked patch, a tar of the untracked files and a manifest (sha256 of every
 file). worktree_archived accepts the copy only when the manifest matches the patch and every untracked file byte for
-byte. scripts/worktree_remove.sh archives first and never removes a real `.tools` folder (only a link).
+byte. scripts/worktree_remove.sh archives first; a real `.tools` folder is handled by
+archive_evidence.save_tools (0.10.65, see test_worktree_tools_676.py).
 """
 import os
 import shutil
@@ -153,15 +154,18 @@ needs_bash = pytest.mark.skipif(shutil.which("bash") is None or shutil.which("po
 
 
 @needs_bash
-def test_script_refuses_real_tools_folder_and_keeps_the_copy(tmp_path):
+def test_script_archives_a_real_tools_folder_missing_in_main(tmp_path):
+    # 0.10.65: a real .tools folder with a file the main copy does not have - the file is archived with a manifest
+    # and the folder goes; the full set of cases is in test_worktree_tools_676.py
     repo, copy = _copy(tmp_path)
     (copy / ".tools").mkdir()
     (copy / ".tools" / "tool.bin").write_bytes(b"1")
-    _age(copy)  # not live: the live check passes, the .tools check is the one that refuses
+    _age(copy)  # not live: the live check passes
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(repo), LQ_PYTHON=sys.executable)
     done = subprocess.run(["bash", str(REPO_SH), str(copy)], env=env, capture_output=True, text=True, timeout=120)
-    assert done.returncode == 3, done.stdout + done.stderr
-    assert (copy / ".tools" / "tool.bin").is_file()  # the real folder is untouched
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not copy.exists()
+    assert any((repo / "output" / "archive").glob("*.tools/tool.bin"))
 
 
 @needs_bash

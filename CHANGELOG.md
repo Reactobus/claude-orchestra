@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.65
+
+- Task 676 (review): `scripts/worktree_remove.sh` refuses (exit 5, before any step) a folder that is the main copy
+  itself (real path, case and slashes ignored), a folder nested in the main copy or the other way round, and a folder
+  that is not a worktree of the main copy (`git worktree list`; the main copy is its first entry). `save_tools` makes the
+  same check and refuses a real `.tools` of the copy that is the same folder as the main copy's `.tools` (a link either
+  way). A file of the copy that is a hard link of the main copy's file is not a match: it is archived as missing. The
+  copy's `.tools` that is a link is removed as a link, as before.
+- Task 676: `scripts/worktree_remove.sh` removes a real `.tools` folder of a working copy (it refused with exit 3 before).
+  Every file of the folder is matched by sha256 against the main copy's `.tools` (any path); a file that the main copy
+  does not have is copied to `<archive>/<stamp>-<copy>.tools/` with `<stamp>-<copy>.tools.manifest.json` (path, size,
+  sha256), each copy is checked by sha256, and only then the folder is removed. The script prints what matched, what
+  was archived and where. Refused (exit 3, nothing removed): a link or junction inside `.tools`, a total of missing
+  files above `ARCHIVE_TOOLS_MAX_MB` (default 500, environment variable), a secret-like name, any copy error. The main
+  copy's files are only read. A link `.tools` is removed as before.
+
 ## 0.10.64
 
 - Task 676: the agent clears its own linked working copies without a yes. A recursive delete (`rm -rf`,

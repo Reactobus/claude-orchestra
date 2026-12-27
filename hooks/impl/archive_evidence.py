@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -231,15 +233,227 @@ def _profiles_note(folder: str) -> str:
     return f"; page-check profiles not archived, removed with the copy: {len(profiles)} files"
 
 
+TOOLS_LIMIT_ENV = "ARCHIVE_TOOLS_MAX_MB"  # 0.10.65: environment setting, the total of archived .tools files in MB
+DEFAULT_TOOLS_MAX_MB = 500
+FILE_ATTRIBUTE_REPARSE_POINT = 0x400  # Windows: a junction or a symlink
+
+
+def _is_link(path: str) -> bool:
+    """True for a symlink or a junction (reparse point). Any error - True (fail closed)."""
+    try:
+        if os.path.islink(path):
+            return True
+        if hasattr(os.path, "isjunction") and os.path.isjunction(path):
+            return True
+        attrs = getattr(os.lstat(path), "st_file_attributes", 0)
+    except OSError:
+        return True
+    return bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _tree(root: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Regular files under root as (relative name with `/`, full path), and the relative names of the links found
+    inside. A link is never followed: it is only reported."""
+    files: list[tuple[str, str]] = []
+    links: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        keep: list[str] = []
+        for name in dirnames:
+            full = os.path.join(dirpath, name)
+            if _is_link(full):
+                links.append(os.path.relpath(full, root).replace("\\", "/"))
+            else:
+                keep.append(name)
+        dirnames[:] = keep
+        for name in filenames:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace("\\", "/")
+            if _is_link(full):
+                links.append(rel)
+            else:
+                files.append((rel, full))
+    return files, links
+
+
+def _tools_limit_mb() -> float:
+    """The limit from the environment; an unreadable value raises ValueError (the caller refuses)."""
+    raw = os.environ.get(TOOLS_LIMIT_ENV, "").strip()
+    if not raw:
+        return float(DEFAULT_TOOLS_MAX_MB)
+    value = float(raw)
+    if value < 0:
+        raise ValueError(f"{TOOLS_LIMIT_ENV} must not be negative: {raw}")
+    return value
+
+
+def _norm(path: str) -> str:
+    """Real path with case and slashes normalized (Windows: case-insensitive, one slash kind). For comparisons only."""
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _worktrees(main_folder: str) -> list[str] | None:
+    """Normalized paths of the worktrees of the main copy, the main copy itself first; None on any git error."""
+    raw = _git_bytes(main_folder, "worktree", "list", "--porcelain")
+    if raw is None:
+        return None
+    lines = raw.decode("utf-8", "replace").splitlines()
+    return [_norm(line[len("worktree "):]) for line in lines if line.startswith("worktree ")]
+
+
+def copy_refusal(copy_folder: str, main_folder: str) -> str | None:
+    """0.10.65 (task 676, review): the reason the folder must not be removed as a working copy of the main copy, or None.
+    Refused: the same folder as the main copy (real path, case and slashes ignored), one inside the other, a folder that
+    is not a worktree of the main copy (`git worktree list`; the main copy is its first entry and is never removed), and
+    a `.tools` of the copy that is the same folder as the main copy's `.tools` (a link either way)."""
+    if not os.path.isdir(copy_folder) or not os.path.isdir(main_folder):
+        return "the copy or the main folder is missing"
+    try:
+        if os.path.samefile(copy_folder, main_folder):
+            return "the folder is the main copy"
+    except OSError:
+        return "cannot compare the folder with the main copy"
+    copy_n, main_n = _norm(copy_folder), _norm(main_folder)
+    if copy_n == main_n:
+        return "the folder is the main copy"
+    if copy_n.startswith(main_n.rstrip(os.sep) + os.sep) or main_n.startswith(copy_n.rstrip(os.sep) + os.sep):
+        return "one folder is inside the other"
+    trees = _worktrees(main_folder)
+    if trees is None:
+        return "git worktree list failed"
+    if not trees or trees[0] != main_n:
+        return "the main folder is not the first entry of its own git worktree list"
+    if copy_n not in trees[1:]:
+        return "the folder is not a working copy of the main copy (not in git worktree list)"
+    copy_tools, main_tools = os.path.join(copy_folder, ".tools"), os.path.join(main_folder, ".tools")
+    # a copy's `.tools` that is a link is removed as a link (the target stays), so only a real folder is refused here
+    if os.path.lexists(copy_tools) and not _is_link(copy_tools) and os.path.lexists(main_tools):
+        try:
+            if os.path.samefile(copy_tools, main_tools) or _norm(copy_tools) == _norm(main_tools):
+                return ".tools of the copy and of the main copy are the same folder"
+        except OSError:
+            return "cannot compare the two .tools folders"
+    return None
+
+
+def _main_twin(source: str, candidates: list[str]) -> str | None:
+    """A file of the main copy with the same bytes that is NOT the same physical file as the source. A hard link of
+    the copy's file does not count: removing the copy's .tools would not keep the bytes, so it is archived (0.10.65)."""
+    for cand in candidates:
+        try:
+            if not os.path.samefile(source, cand):
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def save_tools(cfg, copy_folder: str, main_folder: str) -> tuple[bool, str]:
+    """0.10.65 (task 676, part 3): a real `.tools` folder of a working copy is removed only when every file of it is
+    already in the main copy's `.tools` (same sha256 under any path), or is archived first. Missing files go to
+    `<archive>/<stamp>-<copy>.tools/` and a manifest `<stamp>-<copy>.tools.manifest.json` lists path, size and sha256
+    of each; every archived copy is checked by sha256 before the folder is removed. Refused (False, text) - and
+    nothing is removed - for a link inside the folder, a secret-like name, a total above ARCHIVE_TOOLS_MAX_MB
+    (default 500), or any error. Files of the main copy are only read."""
+    refusal = copy_refusal(copy_folder, main_folder)
+    if refusal:
+        return False, f"{refusal}: nothing removed"
+    copy_tools = os.path.join(copy_folder, ".tools")
+    main_tools = os.path.join(main_folder, ".tools")
+    if _is_link(copy_tools) or not os.path.isdir(copy_tools):
+        return False, ".tools is not a real folder: this path does not handle it, nothing removed"
+    try:
+        limit_mb = _tools_limit_mb()
+    except ValueError as exc:
+        return False, f"{exc}: nothing removed"
+    files, links = _tree(copy_tools)
+    if links:
+        return False, "linked entries inside .tools (not followed, not removed): " + ", ".join(links)
+    store = archive_dir(cfg)
+    if store is None:
+        return False, "guard.archive_dir cannot be read: nothing removed"
+    try:
+        source = [(rel, full, _sha_file(Path(full)), os.path.getsize(full)) for rel, full in files]
+        wanted = {size for _, _, _, size in source}
+        have: dict[str, list[str]] = {}  # sha256 -> files of the main copy's .tools with the same bytes
+        if os.path.isdir(main_tools):
+            for _rel, full in _tree(main_tools)[0]:
+                try:
+                    if os.path.getsize(full) in wanted:
+                        have.setdefault(_sha_file(Path(full)), []).append(full)
+                except OSError:
+                    continue  # an unreadable file of the main copy is not evidence
+    except OSError as exc:
+        return False, f"cannot read the files of .tools ({exc}): nothing removed"
+    matched, missing = [], []
+    for rel, full, digest, size in source:
+        twin = _main_twin(full, have.get(digest, []))
+        if twin is None:
+            missing.append((rel, full, digest, size))
+        else:
+            matched.append((rel, digest, os.path.relpath(twin, main_tools).replace("\\", "/")))
+    for rel, _, _, _ in missing:
+        if _secret_like(rel):
+            return False, f".tools file {rel} has a secret-like or profile name: not archived, nothing removed"
+    total = sum(size for _, _, _, size in missing)
+    if total > limit_mb * 1024 * 1024:
+        names = ", ".join(rel for rel, _, _, _ in missing)
+        return False, (f"files missing from the main copy take {total / 1048576:.1f} MB, above {TOOLS_LIMIT_ENV} = "
+                       f"{limit_mb:g}: nothing removed. Missing: {names}")
+    lines = [f"matched in the main copy (same sha256): {len(matched)} files"]
+    lines += [f"  {rel} = {main_rel}" for rel, _, main_rel in matched]
+    if missing:
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        base = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(copy_folder).name) + "-" + stamp
+        vault = store / (base + ".tools")
+        manifest_path = store / (base + ".tools" + MANIFEST_SUFFIX)
+        records: list[dict] = []
+        try:
+            store.mkdir(parents=True, exist_ok=True)
+            for rel, full, digest, size in missing:
+                dest = vault / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with open(full, "rb") as src, dest.open("xb") as out:
+                    shutil.copyfileobj(src, out, 1 << 20)
+                if _sha_file(dest) != digest:
+                    return False, f"copy of {rel} differs from the source by sha256: nothing removed"
+                records.append({"path": rel, "size": size, "sha256": digest})
+            manifest = {"folder": copy_tools, "archive_folder": vault.name, "matched": [
+                {"path": rel, "sha256": digest, "main_path": main_rel} for rel, digest, main_rel in matched],
+                "archived": records}
+            with manifest_path.open("x", encoding="utf-8") as handle:
+                json.dump(manifest, handle, ensure_ascii=False, indent=1)
+        except OSError as exc:
+            return False, f"archive write failed ({exc}): nothing removed"
+        lines.append(f"archived in {vault} ({len(missing)} files, {total} bytes), manifest {manifest_path}")
+        lines += [f"  archived {rel} ({size} bytes)" for rel, _, _, size in missing]
+    try:
+        shutil.rmtree(copy_tools)
+    except OSError as exc:
+        return False, f"removal of .tools failed ({exc}): the rest is kept, archived files are in {store}"
+    if os.path.lexists(copy_tools):
+        return False, ".tools is still there after the removal: the copy is kept"
+    lines.append(f".tools removed from {copy_folder}")
+    return True, "\n".join(lines)
+
+
 def _cli(argv: list[str]) -> int:
     """`archive_evidence.py save|check|live <folder> <main folder>` (used by scripts/worktree_remove.sh).
+    tools <copy folder> <main folder> (0.10.65): exit 0 - the real .tools folder is verified and removed; 3 - refused.
     save, check: exit 0 - saved; 2 - not saved. live: exit 0 - not live (the copy may go); 4 - live, refuse (0.10.63,
     task 676: the same worktree_live rule as the hook, guard.live_copy_minutes)."""
     import config  # noqa: E402  (only the CLI needs it)
-    if len(argv) != 3 or argv[0] not in ("save", "check", "live"):
-        print("usage: archive_evidence.py save|check|live <folder> <main folder>", file=sys.stderr)
+    if len(argv) != 3 or argv[0] not in ("save", "check", "live", "tools", "copy-ok"):
+        print("usage: archive_evidence.py save|check|live|tools|copy-ok <folder> <main folder>", file=sys.stderr)
         return 2
+    if argv[0] == "copy-ok":  # 0.10.65: exit 0 - a working copy of the main copy; 5 - refused, nothing touched
+        why = copy_refusal(argv[1], argv[2])
+        print("working copy: ok" if why is None else "refused: " + why)
+        return 0 if why is None else 5
     cfg = config.load(Path(argv[2]))
+    if argv[0] == "tools":
+        ok, text = save_tools(cfg, argv[1], argv[2])
+        print(text)
+        return 0 if ok else 3
     if argv[0] == "live":
         import guard  # noqa: E402  (the rule lives in guard.py; imported here, not at module load: guard imports this module)
         why = guard.worktree_live(argv[1], cfg.get("guard.live_copy_minutes"))
