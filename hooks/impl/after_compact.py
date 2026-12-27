@@ -49,6 +49,83 @@ def agent_lines(cfg, now: float | None = None) -> list[str]:
     return lines
 
 
+AGENT_BOUNDARY_FRESH_S = 30  # a subagent's compaction boundary is written just before this hook runs
+AGENT_JOURNAL_MTIME_S = 120  # only subagent journals changed this recently are read
+AGENT_SCAN_LIMIT = 20  # the newest journals by mtime; a session folder may hold hundreds of them
+
+
+def _boundary_time(entry: dict) -> float | None:
+    """Epoch seconds of a journal line's timestamp (ISO, UTC "Z"); None if it has no readable timestamp."""
+    from datetime import datetime
+    raw = entry.get("timestamp")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _last_boundary(entries) -> float | None:
+    """Time of the last compact_boundary in the given journal entries; None if there is none."""
+    last = None
+    for entry in entries:
+        if entry.get("type") == "system" and entry.get("subtype") == "compact_boundary":
+            ts = _boundary_time(entry)
+            if ts is not None and (last is None or ts > last):
+                last = ts
+    return last
+
+
+def is_subagent_compaction(data: dict, now: float | None = None) -> bool:
+    """True only on a positive sign that this SessionStart(compact) is a subagent's (0.10.67).
+
+    Positive sign: an explicit `agent_id` in the input, or a subagent journal of this session (`<journal folder>/
+    <session_id>/subagents/*.jsonl`) changed in the last AGENT_JOURNAL_MTIME_S seconds whose last compact_boundary is
+    not older than AGENT_BOUNDARY_FRESH_S and is newer than the last boundary of the main journal (if there is one).
+    Every other case - no main boundary, an old main boundary without a fresh subagent boundary, no subagent folder,
+    any read error - is False: the caller keeps the main-session behaviour (the mark is set), so a boundary that is
+    not written yet never weakens the gate of the main session."""
+    if data.get("agent_id"):
+        return True
+    try:
+        import transcript
+        path = data.get("transcript_path")
+        sid = data.get("session_id")
+        if not path or not sid or not os.path.isfile(path):
+            return False
+        now = time.time() if now is None else now
+        folder = Path(path).parent / str(sid) / "subagents"
+        if not folder.is_dir():
+            return False
+        recent = []
+        for journal in folder.glob("*.jsonl"):
+            try:
+                mtime = journal.stat().st_mtime
+            except OSError:
+                continue
+            if now - mtime <= AGENT_JOURNAL_MTIME_S:
+                recent.append((mtime, journal))
+        recent.sort(reverse=True)
+        main_last = _last_boundary(transcript.iter_entries(transcript.read_tail_lines(path)))
+        for _, journal in recent[:AGENT_SCAN_LIMIT]:
+            agent_last = _last_boundary(transcript.iter_entries(transcript.read_tail_lines(str(journal))))
+            if agent_last is None or now - agent_last > AGENT_BOUNDARY_FRESH_S:
+                continue
+            if main_last is None or agent_last > main_last:
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def executor_text() -> str:
+    """The recovery line for a subagent: the orchestrator steps and the agents block are not for it."""
+    return ("CONTEXT WAS JUST COMPACTED. Before answering or waiting, restore your working state.\n"
+            "If you are an executor: open your task checklist, the \"Where we stopped\" block, and continue from it;\n"
+            "check that your own background waits (queue, Monitor) are still alive.")
+
+
 def steps(cfg) -> str:
     from config import work_branch  # 0.10.66: the work branch is a merged-into ref too
     work = work_branch(cfg)
@@ -99,6 +176,11 @@ def main() -> None:
         return
     from config import load
     cfg = load()
+    if is_subagent_compaction(data):
+        # 0.10.67: a subagent's compaction is not the orchestrator's: no mark, no orchestrator text
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart",
+                                                 "additionalContext": executor_text()}}, ensure_ascii=False))
+        return
     try:
         import compact_skill_gate
         import transcript

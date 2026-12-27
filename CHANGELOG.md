@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.67
+
+- A subagent's context compaction no longer marks the main session. `after_compact.py` (SessionStart, source compact)
+  treats a compaction as a subagent's only on a positive sign: an explicit `agent_id` in the input, or a subagent
+  journal of the session (`<journal folder>/<session_id>/subagents/*.jsonl`) changed in the last 2 minutes whose last
+  `compact_boundary` is not older than 30 seconds and is newer than the main journal's last boundary. The newest 20
+  journals by mtime are read, and only their tails. A subagent gets only the executor recovery line: no compact-gate
+  mark, no orchestrator steps, no model ladder, no agents block. Every other case - no main boundary, an old main
+  boundary without a fresh subagent boundary, no subagent folder, an unreadable journal - keeps the previous behaviour
+  (the mark follows the session's orchestrator state), so a boundary that is not written yet never weakens the gate.
+
 ## 0.10.66
 
 - A project's work branch is a second merged-into ref next to `origin/main`. Settings: `git.work_branch` (a name) and
