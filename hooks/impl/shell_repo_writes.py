@@ -6,7 +6,9 @@ Blocked are the write forms that agents use to edit files through Bash/PowerShel
   - `tee [-a] <path>`;
   - `sed -i` / `perl -i` (all words of the segment with paths);
   - `python -c` / `python -` (heredoc body): a literal path in open(..., 'w'|'a'|'x') and Path(...).write_*;
-  - PowerShell Set-Content / Add-Content / Out-File: the path after the command or after -Path/-FilePath/-LiteralPath.
+  - PowerShell Set-Content / Add-Content / Out-File: the path after the command or after -Path/-FilePath/-LiteralPath;
+  - code run by an interpreter held in a variable (`"$python_bin" - <<'EOF'`) with a write whose path is a variable or
+    an argument (0.10.68): a tracked file whose name is a string literal of that code is blocked.
 
 A target is blocked only if it is a TRACKED git file (`git ls-files --error-unmatch`) inside any git repository.
 Not blocked: reading (cat, grep, git diff), redirection to /dev/null and NUL, `2>&1`, writes to files outside git,
@@ -178,7 +180,15 @@ def python_targets(raw_cmd: str, bodies: str) -> list[tuple[str, str]]:
     return found
 
 
-INTERPRETER = re.compile(r"(?:^|[\s/\\;&|(])(?:python[\w.]*|py|node|nodejs|pwsh|powershell)(?:\.exe)?(?=\s|$)", re.I)
+INTERPRETER = re.compile(
+    r"""(?:^|[\s/\\;&|(\"'])(?:\$\{?\w*(?:python|py|node|pwsh|powershell)\w*\}?|python[\w.]*|py|node|nodejs|pwsh|powershell)"""
+    r"""(?:\.exe)?(?=\s|$|[\"';)])""", re.I)
+# 0.10.68: a write whose path is a variable or a function argument (`open(p, "w")`, `p.write_bytes(...)`): the path is not
+# a literal, so the literal strings of the code are checked against the tracked files of the repository.
+NONLIT_OPEN = re.compile(r"""open\(\s*(?!['"])[^,()\n]+,\s*(['"])[waxWAX]b?\+?\1""")
+NONLIT_WRITE = re.compile(r"""\.write_(?:text|bytes)\(""")
+STR_LIT = re.compile(r"""(['"])([^'"\n]{3,300})\1""")
+READ_AFTER = re.compile(r"""\s*\)?\s*\.read_(?:text|bytes)\(|\s*,\s*encoding=[^)\n]*\)\s*\.read""")
 NODE_WRITE = re.compile(r"""(?:writeFileSync|appendFileSync|writeFile|appendFile)\(\s*(['"])([^'"\n]+)\1""")
 PS_WRITE = re.compile(r"""(?:Set-Content|Add-Content|Out-File)\s+(?:-(?:FilePath|Path|LiteralPath)\s+)?(['"]?)([^\s'";|)]+)\1""",
                       re.I)
@@ -198,6 +208,61 @@ def interpreter_write_targets(raw_cmd: str, bodies: str) -> list[tuple[str, str]
     return found
 
 
+def _base_folder(cmd: str, cwd: str) -> str:
+    """Folder the command starts in: the first `cd` with a literal path, otherwise the session folder."""
+    text, _ = split_heredocs(cmd)
+    for seg in segments(tokenize(text)):
+        words = [v for kind, v in seg if kind == "w"]
+        if words and words[0].lower() in CD_CMDS and len(words) > 1 and words[1] != "-":
+            if "$" not in words[1] and "%" not in words[1]:
+                moved = resolve(words[1], cwd)
+                if moved is not None:
+                    return str(moved)
+        if words:
+            break
+    return cwd
+
+
+def nonliteral_code_write(cmd: str, cwd: str, project_dir: Path, exempt: list[str]) -> tuple[Path, str] | None:
+    """0.10.68: code run by an interpreter (python, node, pwsh) writes with a path that is a variable or an
+    argument: `open(p, "w")`, `p.write_text(...)`. The path cannot be resolved, so every string literal of the code that
+    names a file (`pyproject.toml`, `app.js`) is taken as a candidate: a tracked git file with that name - the write
+    is blocked. Over-approximation by design: a script with a non-literal write that also names a tracked file.
+    Any error - None (fail-open)."""
+    try:
+        if not INTERPRETER.search(cmd):
+            return None
+        _, bodies = split_heredocs(cmd)
+        code = cmd + "\n" + bodies
+        if not (NONLIT_OPEN.search(code) or NONLIT_WRITE.search(code)):
+            return None
+        base = Path(_base_folder(cmd, cwd))
+        top = repo_root(base / "_probe")
+        if top is None:
+            return None
+        raw = subprocess.run(["git", "-C", str(top), "ls-files"], capture_output=True, timeout=20).stdout
+        listing = raw.decode("utf-8", "replace").splitlines()
+        rules = exempt_rules(exempt, project_dir)
+        for m in STR_LIT.finditer(code):
+            lit = m.group(2).strip().replace("\\", "/")
+            if "$" in lit or "%" in lit or " " in lit or "." not in lit or ".." in lit.split("/"):
+                continue
+            if READ_AFTER.match(code, m.end()):  # `Path("x").read_text()`, `open("x", encoding=...).read()`: a read
+                continue
+            found = []
+            direct = resolve(lit, str(base))
+            if direct is not None and tracked(direct):
+                found.append(direct)
+            else:
+                found += [top / f for f in listing if f == lit or f.endswith("/" + lit)]
+            for path in found:
+                if not is_exempt(path, rules):
+                    return path, "a path set in code (variable or argument)"
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return None
+
+
 def find_interpreter_write(cmd: str, cwd: str, project_dir: Path, exempt: list[str]) -> str | None:
     """Reason (ask the owner) if an interpreter in the command writes a TRACKED git file outside the exemptions.
     Relative paths are taken from the session folder (cd inside the command is not followed here: the paths
@@ -211,6 +276,10 @@ def find_interpreter_write(cmd: str, cwd: str, project_dir: Path, exempt: list[s
         if tracked(path):
             return (f"an interpreter writes a tracked git file: {path} (method: {how}). Writing through python, "
                     f"node or PowerShell bypasses Edit/Write and the hook checks. {HOW_TO}, or confirm this write.")
+    code_hit = nonliteral_code_write(cmd, str(cwd), project_dir, exempt)
+    if code_hit is not None:
+        return (f"an interpreter writes a tracked git file: {code_hit[0]} (method: {code_hit[1]}). Writing through "
+                f"python, node or PowerShell bypasses Edit/Write and the hook checks. {HOW_TO}, or confirm this write.")
     return None
 
 
@@ -386,4 +455,10 @@ def find_write(cmd: str, cwd: str, project_dir: Path, exempt: list[str]) -> str 
             return (f"write to a tracked git file from shell blocked: {path} (method: {how}). "
                     f"Why: editing from shell bypasses Edit/Write and the hook checks, and parallel sessions "
                     f"do not see it in the diff. The right way: {HOW_TO}.")
+    code_hit = nonliteral_code_write(cmd, str(cwd), project_dir, exempt)
+    if code_hit is not None:
+        path, how = code_hit
+        return (f"write to a tracked git file from shell blocked: {path} (method: {how}). "
+                f"Why: code run from the shell writes through a variable or an argument, which bypasses Edit/Write "
+                f"and the hook checks, and parallel sessions do not see it in the diff. The right way: {HOW_TO}.")
     return None

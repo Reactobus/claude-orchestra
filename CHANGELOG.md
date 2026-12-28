@@ -1,6 +1,20 @@
 # Changelog
 
+## 0.10.68
+
+- Writes into tracked git files from code run by the shell are checked when the path is a variable or an argument, not
+  a literal. Two forms got past `guard.shell_repo_writes`: an interpreter held in a variable (`"$python_bin" - <<'EOF'`,
+  which was not recognised as an interpreter) with `open(p, "w")`, and a script written by a heredoc and run in the same
+  command with `Path(arg).write_bytes(...)`. A code write with a non-literal path is denied when a string literal of the
+  code names a tracked file (for example `pyproject.toml`, or a file name matched by the end of a tracked path); reads
+  of such a literal (`Path("x").read_text()`) do not count. The interpreter detection also accepts a `"` or `'` after
+  the name (`python.exe"`). Over-approximation by design: a script with a non-literal write that also names a tracked
+  file is denied. Bash commands of one day of journals: 4 newly denied, none allowed again; one of them is a false
+  denial (a script that writes its own scratch repository and names a tracked file). Scripts written by the Write tool
+  and run later are not inspected (known gap).
+
 ## 0.10.67
+
 
 - A subagent's context compaction no longer marks the main session. `after_compact.py` (SessionStart, source compact)
   treats a compaction as a subagent's only on a positive sign: an explicit `agent_id` in the input, or a subagent

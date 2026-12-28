@@ -496,7 +496,9 @@ past session journals (every hit is one line of JSON), the way a new heuristic i
 Writes to tracked files from the shell (`>`, `tee`, `sed -i`, `python -c "open(..., 'w')"`, `Set-Content`) are denied
 when `guard.shell_repo_writes` is true (it is off by default); use Edit/Write instead. An interpreter (python, node,
 pwsh) that writes a tracked file (`open(..., 'w')`, `writeFileSync`, `Set-Content`) asks the owner, whatever the key
-is; writes to `output/`, the temp folder and untracked files pass. Remote branch deletion is denied
+is; writes to `output/`, the temp folder and untracked files pass. A write whose path is a variable or an argument in
+code run from the shell (`open(p, "w")`, `Path(arg).write_text(...)`) is judged by the file names in the same code: a
+tracked file with such a name asks the owner, and is denied when `guard.shell_repo_writes` is true (0.10.68). Remote branch deletion is denied
 unless `guard.allow_remote_branch_delete` is true. The `# owner-approved` marker lifts "ask the owner" decisions, model
 file and recursive-delete bans, and an own-test registry write, but only with the owner's evidence in the session:
 his last real prompt (origin `human`, not a summary or a notification) is at most `guard.owner_approval_minutes` old
