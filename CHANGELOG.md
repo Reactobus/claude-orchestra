@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.69
+
+- Task 934: `bash <script>.sh "text"` is not a shell wrapper for the deletion-by-selection rule. A search or message
+  argument with `| rm` or `| del` (`bash open.sh add 934 x "text | rm text"`, `bash vm.sh read out > o; grep -E "a|rm b" o`)
+  was refused. Now bash or sh that runs a script is not a wrapper when: only options -n -x -e -u come before the script,
+  the script name ends with `.sh`, there is no `--` among its arguments, and it is not lockq.sh nor vm.sh / tjs.sh
+  with `run`. Every other shell in a line still wraps the whole line, as before. Nothing else changed: old-versus-new
+  on 78 commands, 7 changed, all `bash <script>.sh` allowed (`tests/test_guard_quotes934.py`). Escaped quotes and
+  line breaks inside quotes stay refused, as before.
+
 ## 0.10.68
 
 - Writes into tracked git files from code run by the shell are checked when the path is a variable or an argument, not

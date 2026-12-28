@@ -726,6 +726,29 @@ REMOTE_VERBS = [
     re.compile(r"\bpatronictl\b.*?\b(?:restart|reload|failover|switchover|reinit|remove|pause)\b|"
                r"\bpg_ctl(?:cluster)?\b.*?\b(?:stop|restart)\b"),
 ]
+# task 934: `bash <script>.sh "text"` runs a script, its quoted arguments are data. Only this form is not a wrapper:
+# bash or sh, no option before the script except -n -x -e -u, the script name ends with .sh, no `--` among its
+# arguments, and not lockq.sh nor vm.sh / tjs.sh run (those run their argument as a command).
+SCRIPT_RUN_OPTION = re.compile(r"^-[nxeu]+$")
+
+
+def _script_run(name: str, args: list) -> bool:
+    if name not in ("bash", "sh"):
+        return False
+    texts = [w[0] for w in args]
+    i = 0
+    while i < len(texts) and texts[i].startswith("-"):
+        if not SCRIPT_RUN_OPTION.match(texts[i]):
+            return False
+        i += 1
+    if i >= len(texts) or not texts[i].lower().endswith(".sh") or "--" in texts[i:]:
+        return False
+    base = re.split(r"[\\/]", texts[i])[-1].lower()
+    if base == "lockq.sh":
+        return False
+    return not (base in ("vm.sh", "tjs.sh") and texts[i + 1:i + 2] == ["run"])
+
+
 # deletion by selection: nobody saw the file names
 PIPED_DELETE = re.compile(r"\|\s*(?:Remove-Item|ri|rm|del)(?=[\s\"')|;&]|$)|"
                           r"\|\s*(?:ForEach-Object|%)\s*\{[^}]*\bRemove-Item\b|"
@@ -788,7 +811,8 @@ def destructive_findings(cmd: str, allow_remote_delete: bool = False) -> list[st
     # A command inside a shell (powershell -Command "...", bash -c, ssh) - all its text is the command; in a plain
     # line, quotes are a search pattern (grep "| Remove-Item") and are not counted.
     # the whole text counts only when a shell runs it (the command NAME is a shell, not a `.sh` file in a path)
-    wrapped = any(SHELL_NAME.fullmatch(cmdparse.head_args(st)[0] or "") for p in cmdparse.expand(cmd) for st in p)
+    wrapped = any(SHELL_NAME.fullmatch(name or "") and not _script_run(name, args)
+                  for p in cmdparse.expand(cmd) for st in p for name, args, _ in [cmdparse.head_args(st)])
     text = cmd if wrapped else re.sub(r'"[^"\n]*"|\'[^\'\n]*\'', '""', cmd)
     if PIPED_DELETE.search(text):
         found.append("deletion by selection: file names not seen, first print and review the list")
