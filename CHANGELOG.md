@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.70
+
+- The queue watcher moves its hang point on any CPU change of 3 s or more (up or down) from the remembered point, at
+  every check. Before, a point taken during a pause between runs (CPU 0.0) could make a live series look hung and get
+  killed. Only a holder with no such change for `LQ_HANG_S` seconds in a row is now killed. Covered by
+  `tests/test_lockq_hang935.py` (four cases on the real `watch()` function, fake clock; the pause case fails on 0.10.69).
+
 ## 0.10.69
 
 - Task 934: `bash <script>.sh "text"` is not a shell wrapper for the deletion-by-selection rule. A search or message

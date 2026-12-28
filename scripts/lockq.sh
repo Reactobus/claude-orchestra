@@ -212,6 +212,12 @@ watch() {
       fi
     fi
     if [ "$cpu0" = -1 ] || [ "$t0" = 0 ]; then echo "$pid $start $max $legacy $cpu $now" > "$M/$n"; continue; fi
+    # Task 935: any CPU change of 3 s or more (either way) from the remembered point is visible work: the point
+    # moves to now at every check. Only a holder with no such change for LQ_HANG_S in a row is killed below.
+    # The minute-by-minute check can land in a pause between runs (cpu = 0.0), so one point is not enough.
+    if awk -v a="$cpu" -v b="$cpu0" 'BEGIN{d=a-b; exit !(d>=3 || d<=-3)}'; then
+      echo "$pid $start $max $legacy $cpu $now" > "$M/$n"; continue
+    fi
     if [ $((now - t0)) -ge ${LQ_HANG_S:-600} ]; then
       # the tree's CPU sum drops when children exit - that is work, not a hang: only a non-decreasing sum with
       # growth < 3 s hangs
