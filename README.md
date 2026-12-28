@@ -278,6 +278,16 @@ Key groups:
   (`ledger.file`, default `output/orchestrator/requests.jsonl`), and `ledger.grace_min` (default 10): an open request
   older than that blocks the end of the turn once. Close a request with `bash <plugin>/scripts/ledger.sh close <id>
   --task <N> [--agent NAME] | --answered | --declined "why"`; `ledger.sh list` shows the open ones.
+  A message with several things is split first (since 0.10.71): `ledger.sh split <id> "<thing 1>" "<thing 2>" ...`
+  (each thing a verbatim piece of the message; what the things leave out must have no work verb, else the split is
+  refused and prints the rest), then `ledger.sh close <id> --part "<words>" <resolution>` per thing;
+  the request is closed when every part is. `close <id> --task N` on a text with two or more different work verbs,
+  or longer than 200 characters, is refused with the whole text: split it, or state `--one-thing` (the row is then
+  marked `one_thing`). `--answered` is refused while the text has a work verb (`ledger.work_verbs`,
+  Russian and English roots by default); `--task N` is refused when `paths.open_items` is set and N is not a row of
+  that registry. The full text of a request is shown (up to 1500 characters).
+- `paths.open_items` (default empty, since 0.10.71): the open registry of the project (a table, task number in the
+  first column); empty - `--task` is not checked against it.
 - `hooks.*`: one boolean switch per optional hook (see below), protected dirs, model file extensions, delete
   allow-list file.
 - `guard.*`: `owner_approved_bypass`, `allow_remote_branch_delete`, `shell_repo_writes` (+ `shell_repo_writes_exempt`),

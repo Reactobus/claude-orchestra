@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.10.71
+
+- Request ledger: a message with several things is split and closed per thing. `ledger.sh split <id> "<thing 1>"
+  "<thing 2>" ...` declares the parts (each a verbatim piece of the message; a part that is not in the message is
+  refused); `ledger.sh close <id> --part "<words>" --task N | --answered | --declined "why"` closes them, one or several
+  per command. The request is closed when every part is closed; `ledger.sh list` shows the parts one by one with what
+  closed each. A one-thing request closes as before.
+- `split` checks what the named things leave out: a rest of the message with a work verb refuses the split and prints
+  the rest to add as a thing; a rest without a work verb but with a question mark or more than 20 letters splits and
+  prints `not covered: ...`; a rest of punctuation only splits silently.
+- `--answered` is refused while the text has a work verb (`ledger.work_verbs`: Russian roots, matched inside a word,
+  and English roots, matched at a word start). The refusal lists the verbs found.
+- `close <id> --task N` without `split` is refused when the text has two or more different work verbs or is longer than
+  200 characters: the refusal prints the whole text and both forms (split, or `--task N --one-thing`, a statement that
+  it is one thing, kept in the row as `one_thing`). Before, a compound message closed as one task and its other things
+  were lost. A short request with one verb closes as before.
+- `--task N` is refused when `paths.open_items` is set and N is not a row of that registry (empty by default: not checked).
+- `list`, the Stop reason and the session-start context show the whole text of a request (up to 1500 characters, before
+  200). Old rows are read as before.
+- Covered by `tests/test_request_ledger.py`: the compound message refused on `--answered`, split into three parts and
+  closed one by one, verbatim refusal, a part with a work verb, the registry check, a one-thing request.
+
 ## 0.10.70
 
 - The queue watcher moves its hang point on any CPU change of 3 s or more (up or down) from the remembered point, at

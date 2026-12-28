@@ -54,6 +54,8 @@ DEFAULTS: dict[str, Any] = {
     "ledger.enabled": True,                  # request ledger: owner requests of an orchestrator session are recorded and must be closed (request_ledger.py)
     "ledger.file": "output/orchestrator/requests.jsonl",  # append-only JSONL of the requests; relative - from the project folder
     "ledger.grace_min": 10,                  # an open request older than N minutes blocks the end of the turn once
+    "ledger.work_verbs": ["сдела", "сравн", "провер", "протестир", "добав", "исправ", "почин", "запуст", "залей", "постав", "убер", "подключ", "обнов", "замер", "расстав", "compar", "test", "fix", "add", "run", "make", "check"],  # cyrillic-ok: Russian verb roots of work in a request (0.10.71); a Cyrillic root matches inside a word, a Latin one at its start; --answered is refused on them
+    "paths.open_items": "",                  # 0.10.71: the open registry (a table with the task number in the first column); empty - --task is not checked against it
     "after_compact.silent_minutes": 30,      # "agents" block after compaction: running without a journal entry for more than N minutes - "silent"
     "agent_watch.silent_minutes": 60,       # agent_watch.py: journal unchanged for N minutes - "silent" (also a line in alerts.log)
     "agent_watch.running_hours": 3,          # agent_watch.py: an attempt running without an end for N hours
