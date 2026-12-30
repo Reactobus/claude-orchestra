@@ -176,8 +176,11 @@ def _bg_agent(tmp_path, monkeypatch, attempt, notified):
 
 
 def test_agent_waiting_on_background_is_live(tmp_path, monkeypatch):
+    # 0.10.72: live while its journal is younger than the limit - checked one hour after the journal's last line
+    import ladder as _ladder
     _bg_agent(tmp_path, monkeypatch, "a1b2c3d4e5f60718", notified=False)
-    assert orphan_stop.live_agent_ids() == {"a1b2c3d4e5f60718"}
+    now = _ladder._epoch("2026-12-21T10:30:00.000Z")
+    assert orphan_stop.live_agent_ids(now=now, hours=6.0) == {"a1b2c3d4e5f60718"}
 
 
 def test_agent_with_notified_background_is_not_live(tmp_path, monkeypatch):

@@ -124,7 +124,7 @@ def main() -> None:
         board = main_copy / cfg.get("paths.board")
         board_text = board.read_text(encoding="utf-8", errors="replace") if board.is_file() else ""
         ignore = orphans.load_ignore(orphans.Ctx(main_copy, datetime.now()))
-        live = orphan_stop.live_agent_ids()
+        live = orphan_stop.live_agent_ids(hours=float(cfg.get("stale_stop.ladder_hours")))
         items = ladder_items(ladder._load_all(), now, float(cfg.get("stale_stop.ladder_hours")), live)
         items += branch_items(main_copy, datetime.now(), board_text, ignore, live)
         if not items:

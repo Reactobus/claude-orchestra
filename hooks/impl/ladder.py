@@ -409,6 +409,53 @@ def agent_finished(agent_id):
     return bool(meta and meta.get("finished") and not live_background(t))
 
 
+def turn_state(path):
+    """Where the agent's turn stands by its journal. Returns (state, ended):
+    "finished" + the time of the last end_turn line - the agent ended its turn and nothing came after it;
+    "working" - a line came after the last end_turn (the orchestrator's message via SendMessage or a background
+    notice: the agent is working again), or the agent waits on its background command;
+    (None, None) - no end_turn line in the journal, or no journal: the state is not known from it.
+    The meta file is not used: a resumed agent's meta loses the field finished (seen in a real journal)."""
+    if path is None or not path.is_file():
+        return None, None
+    seen_end, end_ts, after = False, None, False
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        kind = r.get("type")
+        if kind == "assistant":
+            if ((r.get("message") or {}).get("stop_reason")) == "end_turn":
+                seen_end, end_ts, after = True, r.get("timestamp"), False
+            elif seen_end:
+                after = True
+        elif kind == "user" and seen_end:
+            after = True
+    if not seen_end:
+        return None, None
+    if after or live_background(path):
+        return "working", None
+    return "finished", end_ts
+
+
+def last_stamp(path):
+    """Epoch seconds of the last timestamped line of a journal (946); None when there is no such line."""
+    last = None
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            ts = json.loads(line).get("timestamp")
+        except (ValueError, AttributeError):
+            continue
+        if ts:
+            last = ts
+    return _epoch(last)
+
+
 def collect_one(rec):
     """Recompute auto and (if empty) started/ended from the transcript. Returns True if the transcript was found."""
     t, meta = read_meta(rec.get("attempt"))
@@ -425,6 +472,11 @@ def collect_one(rec):
         rec["ended"] = None  # waiting on its own background work: not ended (0.10.56)
     elif meta and meta.get("finished") and last:
         rec["ended"] = last
+    state, ended = turn_state(t)  # the journal decides: a resumed agent is not ended
+    if state == "working":
+        rec["ended"] = None
+    elif state == "finished" and ended:
+        rec["ended"] = ended
     return True
 
 

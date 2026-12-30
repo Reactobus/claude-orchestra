@@ -74,15 +74,27 @@ def covered(lines: list[str], live_ids: set[str]) -> bool:
     return False
 
 
-def live_agent_ids() -> set[str]:
-    """Ids of the agents still running in the ladder registry: running attempts whose agent has not finished."""
+def live_agent_ids(now: float | None = None, hours: float | None = None) -> set[str]:
+    """Ids of the agents still running in the ladder registry: running attempts whose agent has not finished.
+    0.10.72 (946): a running agent without a finished meta is live while the last line of its journal is younger
+    than `stale_stop.ladder_hours` (the same limit; a silent background wait is short of it). No journal - live, as before."""
     import ladder as _ladder  # noqa: E402  (the plugin's registry of executor attempts)
+    import time
+    now = time.time() if now is None else now
+    if hours is None:
+        hours = float(_config.load().get("stale_stop.ladder_hours"))
     ids: set[str] = set()
     for row in _ladder._load_all():
         if row.get("outcome") != "running" or not row.get("attempt"):
             continue
-        if not _ladder.agent_finished(row.get("attempt")):  # also while it waits on its background work (0.10.56)
-            ids.add(str(row["attempt"]))
+        attempt = str(row["attempt"])
+        if _ladder.agent_finished(attempt):  # also while it waits on its background work (0.10.56)
+            continue
+        transcript = _ladder.find_transcript(attempt)
+        last = _ladder.last_stamp(transcript) if transcript is not None else None
+        if last is not None and (now - last) / 3600 >= hours:
+            continue  # the journal is silent past the limit: not live, the age rule of stale_stop names it
+        ids.add(attempt)
     return ids
 
 

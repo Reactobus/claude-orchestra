@@ -20,9 +20,23 @@ TIME_BUDGET_S = 2.5  # the "agents" block takes at most 3 s together with the re
 
 
 def finished_unprocessed(row: dict) -> bool:
-    """The agent has ended its turn (field ended) and the ladder attempt is still open (outcome running): the
-    orchestrator has not processed the report yet. One test for this block and for scripts/stallwake.py (0.10.40)."""
-    return row.get("outcome") == "running" and bool(row.get("ended"))
+    """The agent has ended its turn and the ladder attempt is still open (outcome running): the orchestrator has not
+    processed the report yet. One test for this block and for scripts/stallwake.py (0.10.40).
+    The agent's journal decides when it is known. A resumed agent that works again is not finished;
+    a finished one is finished again after a resume (its second report is not processed either). The field ended
+    is the fallback when the journal says nothing."""
+    if row.get("outcome") != "running":
+        return False
+    try:
+        import ladder  # the plugin's registry: find_transcript, turn_state
+        state, _ended = ladder.turn_state(ladder.find_transcript(row.get("attempt")))
+    except Exception:
+        state = None  # fail-open to the field ended
+    if state == "working":
+        return False
+    if state == "finished":
+        return True
+    return bool(row.get("ended"))
 
 
 def agent_lines(cfg, now: float | None = None) -> list[str]:

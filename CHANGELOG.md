@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.72
+
+- Ladder: an attempt whose agent was resumed (a message from the orchestrator or a background notice) and works again
+  is no longer reported as "agent finished, not processed" and no longer blocks the end of the turn. The agent's
+  journal decides: after its last end_turn line, a new line means it is working. A finished agent that is resumed and
+  finishes again is still reported. The field `ended` is cleared while the agent works and set again on the second
+  finish. A resumed agent that goes silent is named by `stale_stop.ladder_hours` (6 h) again: an agent counts as live
+  only while the last line of its journal is younger than that limit; without a journal it counts as live, as before.
+
 ## 0.10.71
 
 - Request ledger: a message with several things is split and closed per thing. `ledger.sh split <id> "<thing 1>"
