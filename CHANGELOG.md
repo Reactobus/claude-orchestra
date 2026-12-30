@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.73
+
+- Request ledger: a message of our own background agent (`<agent-message ...>`, with or without the line "Another
+  Claude session sent a message:" before it) is no longer recorded as the owner's request and does not block the end
+  of the turn. A message that only contains these words in the middle stays a request. The message of another session
+  (`<cross-session-message>`) is handled as before.
+
 ## 0.10.72
 
 - Ladder: an attempt whose agent was resumed (a message from the orchestrator or a background notice) and works again

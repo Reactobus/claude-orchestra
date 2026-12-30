@@ -49,6 +49,9 @@ REQUEST = re.compile(
     r"|explain|find|review|implement|install|restart|stop|close|delete|rename|change|tell|send|finish|continue)",
     re.I | re.U)
 NOISE_PREFIXES = ("<task-notification", "<system-reminder", "<command-", "<local-command")
+# 0.10.73 (980): a message of our own background agent, with or without the wrapper line before it
+AGENT_WRAPPER = "Another Claude session sent a message:"
+AGENT_MESSAGE = "<agent-message"
 
 
 def allow() -> None:
@@ -60,6 +63,9 @@ def is_request(text: str) -> bool:
     s = (text or "").strip()
     if not s or s.startswith(NOISE_PREFIXES) or "<system-reminder" in s or "<task-notification" in s:
         return False
+    body = s[len(AGENT_WRAPPER):].lstrip() if s.startswith(AGENT_WRAPPER) else s
+    if body.startswith(AGENT_MESSAGE):
+        return False  # 0.10.73 (980): our agent's message is not the owner's request
     lines = [ln for ln in s.splitlines() if ln.strip()]
     if lines and all(ln.lstrip().startswith(">") for ln in lines):
         return False  # only a quote of the model's answer

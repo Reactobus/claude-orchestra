@@ -90,6 +90,25 @@ def test_noise_and_short_replies_are_not_recorded(project, tmp_path):
     assert rows(project) == []
 
 
+def test_agent_message_is_not_recorded_with_or_without_wrapper(project, tmp_path):
+    # 0.10.73 (980): a message of our own background agent is not the owner's request, even when it has a verb.
+    t = orchestrator_transcript(tmp_path)
+    body = '<agent-message from="agent-980">Task 980 merged, check the branch and run the tests</agent-message>'
+    prompt(project, body, t)
+    prompt(project, "Another Claude session sent a message:\n" + body, t)
+    assert rows(project) == []
+
+
+def test_owner_request_with_agent_message_words_in_middle_is_recorded(project, tmp_path):
+    # 0.10.73 (980): only a message that starts with the agent tag is noise; the owner's words stay a request.
+    t = orchestrator_transcript(tmp_path)
+    prompt(project, "Check that the agent-message arrived and run the tests", t)
+    prompt(project, "Please check the text '<agent-message from=\"x\">' in the log", t)
+    got = rows(project)
+    assert len(got) == 2
+    assert got[0]["text"].startswith("Check that")
+
+
 def test_long_text_is_cut_and_flattened(project, tmp_path):
     t = orchestrator_transcript(tmp_path)
     prompt(project, "сделай это\nи ещё " + "x" * 5000, t)  # cyrillic-ok: test data
