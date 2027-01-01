@@ -780,9 +780,33 @@ def _is_recursive(name: str, args: list) -> bool:
     return False
 
 
+# 1027: a deletion after a control word (`if exist X rmdir /s /q Y`, `for ... do rmdir /s /q Y`) is not the head of
+# its stage, so head_args does not see it. Only these positions count; `grep rm -rf`, `echo rmdir /s` stay as they were.
+CONTROL_WORDS = {"if", "for", "while", "until", "elif", "else", "then", "do"}
+RM_RECURSIVE_WORD = re.compile(r"-[a-z]*r[a-z]*|--recursive", re.I)
+
+
+def _delete_after_control(texts: list[str]) -> bool:
+    if not texts or texts[0].lower() not in CONTROL_WORDS:
+        return False
+    for i, t in enumerate(texts):
+        low = t.lower()
+        nxt = texts[i + 1] if i + 1 < len(texts) else ""
+        if low in ("rmdir", "rd") and nxt.lower() == "/s":
+            return True
+        if low == "rm" and RM_RECURSIVE_WORD.fullmatch(nxt):
+            return True
+        if low in ("remove-item", "ri") and any(
+                w.startswith("-") and len(w) >= 3 and "-recurse".startswith(w.lower()) for w in texts[i + 1:]):
+            return True
+    return False
+
+
 def _has_recursive(pipes) -> bool:
-    return any(_is_recursive(name, args) for pipe in pipes for stage in pipe
-               for name, args, _ in [cmdparse.head_args(stage)] if name in RECURSIVE_NAMES)
+    if any(_is_recursive(name, args) for pipe in pipes for stage in pipe
+           for name, args, _ in [cmdparse.head_args(stage)] if name in RECURSIVE_NAMES):
+        return True
+    return any(_delete_after_control([w[0] for w in stage]) for pipe in pipes for stage in pipe)
 
 
 def destructive_findings(cmd: str, allow_remote_delete: bool = False) -> list[str]:

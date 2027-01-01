@@ -9,6 +9,8 @@
   otherwise the old refusal text stays. The permissions themselves are not changed. Only the arguments of the deletion
   commands are suggested: a path of another command in the same text (dir, if exist, type, copy) or of an unused variable
   blocks the suggestion.
+- Task 1027: a recursive deletion after `if exist`, `for ... do` or inside an ssh quote (`if exist X rmdir /s /q Y`) is
+  refused when its path is outside the approved roots. Write the deletion as its own command.
 
 ## 0.10.73
 

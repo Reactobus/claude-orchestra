@@ -169,8 +169,10 @@ def test_if_exist_on_other_path_before_deletion_gives_no_hint(tmp_path):
     ]
     for cmd in cases:
         assert deletion.hint_candidates(cmd) == [], cmd
-    # The guard's own decision on these texts is not asserted: with an `if`/`for` head (and `ssh host "if exist ..."`)
-    # the recursive check does not see the deletion (pre-existing, not changed by 1023; reported to the coordinator).
+    # 1027: the guard refuses these too (the deletion after the control word is seen); the reason names no ready command.
+    for cmd in cases:
+        ok, reason = _check(tmp_path, cmd)
+        assert not ok and "`rmdir /s /q" not in reason, (cmd, reason)
 
 
 def test_if_exist_same_path_as_deletion_gives_hint():
