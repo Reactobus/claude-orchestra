@@ -153,16 +153,71 @@ HINT_SSH_PORT = re.compile(r"\bssh\b.*?\s-p\s+(\d+)")
 LINUX_DELETE = re.compile(r"\brm\s+-(?:rf|fr)\b")
 
 
+HINT_SEP = re.compile(r"&&|\|\||[&;|\n]")
+HINT_DELETE = re.compile(r"(?<![\w/-])(?:rmdir|rd)\s+/s\b|(?<![\w/-])rm\s+-\w*r\w*\b|\bRemove-Item\b.*-Recurse\b", re.I)
+HINT_ASSIGN = re.compile(r"^\s*(\w+)=(.*)$")
+HINT_CD = re.compile(r"^\s*cd\s+(?:/d\s+)?\S+\s*$", re.I)
+HINT_VAR = re.compile(r"\$(\w+)|%(\w+)%")
+
+
+def _hint_norm(p: str) -> str:
+    return p.strip().strip("\"'").replace("\\", "/").lower().rstrip("/")
+
+
+def _hint_paths(text: str) -> list[str]:
+    out: list[str] = []
+    for m in PATH_RE.finditer(text):
+        p = next(g for g in m.groups() if g)
+        if p not in out:
+            out.append(p)
+    return out
+
+
+def hint_paths(body: str) -> list[str]:
+    """0.10.74 fix (task 1023): only the arguments of the deletion commands. A path of another command in the same text
+    (dir, if exist, type, copy) is allowed only when it is the same path a deletion removes; a variable is taken only
+    when a deletion uses it. Any other path - [] (no suggestion). `cd <path>` is the working folder, not a target."""
+    dels: list[str] = []
+    assigns: dict[str, list[str]] = {}
+    others: list[tuple[str, str]] = []  # (segment, path) of commands that are not deletions
+    used: set[str] = set()
+    segs = HINT_SEP.split(body)
+    for seg in segs:
+        if not seg.strip():
+            continue
+        if HINT_DELETE.search(seg):
+            dels += _hint_paths(seg)
+            used |= {a or b for a, b in HINT_VAR.findall(seg)}
+            continue
+        am = HINT_ASSIGN.match(seg)
+        if am:
+            assigns[am.group(1)] = _hint_paths(am.group(2))
+            continue
+        if HINT_CD.match(seg):
+            continue
+        for p in _hint_paths(seg):
+            others.append((seg, p))
+    for var in used:
+        dels += assigns.pop(var, [])
+    targets = {_hint_norm(p) for p in dels}
+    if any(assigns.values()):
+        return []  # a variable that no deletion uses holds a path - not for the suggestion
+    for _, p in others:
+        if _hint_norm(p) not in targets:
+            return []
+    out: list[str] = []
+    for p in dels:
+        if p not in out:
+            out.append(p)
+    return out
+
+
 def hint_candidates(cmd: str) -> list[str]:
-    """One ready command per path found in `cmd` (a remote one through ssh when the command has ssh, else a local one).
-    An empty list - no path or an error. Not checked here: the guard checks every line."""
+    """One ready command per path removed by `cmd` (a remote one through ssh when the command has ssh, else local).
+    An empty list - no deletion path, or a path that is not removed. Not checked here: the guard checks every line."""
     try:
         body = HINT_COMMENT.sub("", cmd)
-        paths: list[str] = []
-        for m in PATH_RE.finditer(HINT_OPTION.sub(" ", body)):
-            p = next(g for g in m.groups() if g)
-            if p not in paths:
-                paths.append(p)
+        paths = hint_paths(HINT_OPTION.sub(" ", body))
         if not paths:
             return []
         t = HINT_SSH_TARGET.search(body)

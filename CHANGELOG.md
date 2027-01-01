@@ -6,7 +6,9 @@
   are all inside the approved roots now names the ready command, one per path (`ssh <user@host> 'rmdir /s /q <path>'`,
   `rm -rf` for Linux, a local form otherwise). ssh options `-i <key>` and `-p <port>`, a trailing comment, `&` and a
   variable do not hide the path. The suggestion is shown only when it passes `recursive_allowed` and the full check;
-  otherwise the old refusal text stays. The permissions themselves are not changed.
+  otherwise the old refusal text stays. The permissions themselves are not changed. Only the arguments of the deletion
+  commands are suggested: a path of another command in the same text (dir, if exist, type, copy) or of an unused variable
+  blocks the suggestion.
 
 ## 0.10.73
 

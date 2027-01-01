@@ -115,3 +115,41 @@ def test_hint_never_changes_the_decision(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "_delete_hint", lambda *a, **k: [])  # the old behaviour: no suggestion
     old = {cmd: guard.check(cmd, c)[0] for cmd in CORPUS}
     assert new == old
+
+
+FOREIGN = "C:/work/models"
+
+
+def test_other_command_on_foreign_path_in_same_text_gives_no_hint(tmp_path):
+    """0.10.74 fix (task 1023): only the deletion's own arguments are suggested. A path of dir, if exist, type or copy
+    that the deletion does not remove blocks the suggestion; the refusal text must not name the foreign path."""
+    cases = [
+        f'ssh {HOST} "rmdir /s /q C:/work/a & dir {FOREIGN}"',
+        f'ssh {HOST} "rmdir /s /q C:/work/a & if exist {FOREIGN} echo x"',
+        f'ssh {HOST} "rmdir /s /q C:/work/a & type {FOREIGN}/x.txt"',
+        f'ssh {HOST} "rmdir /s /q C:/work/a & copy {FOREIGN}/x C:/work/b"',
+        f'ssh {HOST} "rmdir /s /q C:/work/a" & ssh {HOST} "dir {FOREIGN}"',
+        f'M={FOREIGN}; ssh {HOST} "rmdir /s /q C:/work/a"',
+    ]
+    for cmd in cases:
+        assert deletion.hint_candidates(cmd) == [], cmd
+        ok, reason = _check(tmp_path, cmd)
+        assert not ok and FOREIGN not in reason, (cmd, reason)
+
+
+def test_same_path_in_check_command_is_not_foreign():
+    cmd = f'ssh {HOST} "if exist C:/work/a rmdir /s /q C:/work/a"'
+    assert deletion.hint_candidates(cmd) == [f"ssh {HOST} 'rmdir /s /q C:/work/a'"]
+
+
+def test_cd_before_deletion_is_working_folder_not_target(tmp_path):
+    cmd = f'cd /d C:/work/x && ssh {HOST} "rmdir /s /q C:/work/x/sub"'
+    assert deletion.hint_candidates(cmd) == [f"ssh {HOST} 'rmdir /s /q C:/work/x/sub'"]
+    ok, reason = _check(tmp_path, cmd)
+    assert not ok and f"`ssh {HOST} 'rmdir /s /q C:/work/x/sub'`" in reason and FOREIGN not in reason
+
+
+def test_variable_used_by_deletion_counts_unused_one_blocks():
+    assert deletion.hint_candidates(f'D=C:/work/a; ssh {HOST} "rmdir /s /q $D"') == \
+        [f"ssh {HOST} 'rmdir /s /q C:/work/a'"]
+    assert deletion.hint_candidates(f'E={FOREIGN}; D=C:/work/a; ssh {HOST} "rmdir /s /q $D"') == []
