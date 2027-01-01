@@ -185,9 +185,15 @@ def hint_paths(body: str) -> list[str]:
     for seg in segs:
         if not seg.strip():
             continue
-        if HINT_DELETE.search(seg):
-            dels += _hint_paths(seg)
-            used |= {a or b for a, b in HINT_VAR.findall(seg)}
+        dm = HINT_DELETE.search(seg)
+        if dm:
+            # only the text from the deletion on is its argument; what comes before it (if exist X, for, xargs) is
+            # another command of the same segment and counts as `others`
+            head, tail = seg[:dm.start()], seg[dm.start():]
+            dels += _hint_paths(tail)
+            used |= {a or b for a, b in HINT_VAR.findall(tail)}
+            for p in _hint_paths(head):
+                others.append((head, p))
             continue
         am = HINT_ASSIGN.match(seg)
         if am:

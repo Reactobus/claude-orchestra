@@ -153,3 +153,27 @@ def test_variable_used_by_deletion_counts_unused_one_blocks():
     assert deletion.hint_candidates(f'D=C:/work/a; ssh {HOST} "rmdir /s /q $D"') == \
         [f"ssh {HOST} 'rmdir /s /q C:/work/a'"]
     assert deletion.hint_candidates(f'E={FOREIGN}; D=C:/work/a; ssh {HOST} "rmdir /s /q $D"') == []
+
+
+FLAG = "C:/work/flag"
+
+
+def test_if_exist_on_other_path_before_deletion_gives_no_hint(tmp_path):
+    """0.10.74 fix (task 1023): the path before the deletion word is another command's; only the text from the deletion
+    on is suggested. Local and inside ssh."""
+    cases = [
+        f"if exist {FLAG} rmdir /s /q C:/work/a",
+        f'ssh {HOST} "if exist {FLAG} rmdir /s /q C:/work/a"',
+        f"for %f in ({FLAG}) do rmdir /s /q C:/work/a",
+        f"echo {FLAG} | xargs rmdir /s /q C:/work/a",
+    ]
+    for cmd in cases:
+        assert deletion.hint_candidates(cmd) == [], cmd
+    # The guard's own decision on these texts is not asserted: with an `if`/`for` head (and `ssh host "if exist ..."`)
+    # the recursive check does not see the deletion (pre-existing, not changed by 1023; reported to the coordinator).
+
+
+def test_if_exist_same_path_as_deletion_gives_hint():
+    assert deletion.hint_candidates("if exist C:/work/a rmdir /s /q C:/work/a") == ["rmdir /s /q C:/work/a"]
+    assert deletion.hint_candidates(f'ssh {HOST} "if exist C:/work/a rmdir /s /q C:/work/a"') == \
+        [f"ssh {HOST} 'rmdir /s /q C:/work/a'"]
