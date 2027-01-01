@@ -143,6 +143,47 @@ def recursive_allowed(cmd: str, lines: list[str]) -> bool:
         return False
 
 
+# 0.10.74 (task 1023): a refused recursive deletion whose paths are in the approved roots gets ready commands. The
+# ssh options `-i <key>` and `-p <port>` and a trailing comment are not paths; the guard checks each suggestion by
+# recursive_allowed and the full check before showing it (this function only proposes, it never allows).
+HINT_COMMENT = re.compile(r"\s#.*$")
+HINT_OPTION = re.compile(r"(?<=\s)-[ip]\s+\S+")
+HINT_SSH_TARGET = re.compile(r"\bssh\b(?:\s+-[pi]\s+\S+)*?\s+(?P<t>[A-Za-z0-9_.\\,\-]+@[A-Za-z0-9_.\-]+)")
+HINT_SSH_PORT = re.compile(r"\bssh\b.*?\s-p\s+(\d+)")
+LINUX_DELETE = re.compile(r"\brm\s+-(?:rf|fr)\b")
+
+
+def hint_candidates(cmd: str) -> list[str]:
+    """One ready command per path found in `cmd` (a remote one through ssh when the command has ssh, else a local one).
+    An empty list - no path or an error. Not checked here: the guard checks every line."""
+    try:
+        body = HINT_COMMENT.sub("", cmd)
+        paths: list[str] = []
+        for m in PATH_RE.finditer(HINT_OPTION.sub(" ", body)):
+            p = next(g for g in m.groups() if g)
+            if p not in paths:
+                paths.append(p)
+        if not paths:
+            return []
+        t = HINT_SSH_TARGET.search(body)
+        target = t.group("t") if t else None
+        pm = HINT_SSH_PORT.search(body)
+        port = pm.group(1) if pm else None
+        linux = LINUX_DELETE.search(body) is not None
+        out = []
+        for p in paths:
+            if target:
+                inner = f"rm -rf {p}" if linux else f"rmdir /s /q {p}"
+                out.append(f"ssh{' -p ' + port if port else ''} {target} '{inner}'")
+            elif re.match(r"^[A-Za-z]:", p) and not linux:
+                out.append(f"rmdir /s /q {p}")
+            else:
+                out.append(f"rm -rf {p}")
+        return out
+    except Exception:
+        return []
+
+
 def agent_test_allowed(cmd: str, templates: list[str]) -> bool:
     """0.10.52: a recursive delete of exactly one agent test folder: a template `hooks.agent_test_dirs` with `<N>` for
     one folder name (`C:/work/agent-tests/<N>` -> the mask `C:/work/agent-tests/*`). The folder itself is allowed, its root

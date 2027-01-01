@@ -1182,6 +1182,36 @@ def _protected_writes(raw_cmd: str, pipes) -> list[str]:
     return hits
 
 
+_HINT_BUSY = [False]  # 0.10.74 (task 1023): the check of a suggested command does not suggest again
+
+
+def _delete_hint(cmd: str, cfg, cwd: str | None, lines: list[str]) -> list[str]:
+    """0.10.74 (task 1023): ready commands for a refused deletion. Shown only when every suggested line passes
+    recursive_allowed AND the full check; any line that fails - no suggestion (the old refusal)."""
+    if _HINT_BUSY[0]:
+        return []
+    cands = deletion.hint_candidates(cmd)
+    if not cands:
+        return []
+    _HINT_BUSY[0] = True
+    try:
+        for c in cands:
+            if not deletion.recursive_allowed(c, lines) or not check(c, cfg, cwd)[0]:
+                return []
+        return cands
+    except Exception:
+        return []
+    finally:
+        _HINT_BUSY[0] = False
+
+
+def _hint_block(kind: str, cands: list[str], file_name: str) -> tuple[bool, str]:
+    return block(kind + ": its paths are inside the roots approved in " + str(file_name) + ", so the refusal is about "
+                 "how the command is written (ssh options, a variable, a chain or a comment), not about the paths. "
+                 "Run one command per path, with nothing else in it: " + " ; ".join("`" + c + "`" for c in cands) + ". "
+                 "Check the result with a separate command that only lists the path.")
+
+
 def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) -> tuple[bool, str]:
     """(allowed, reason). cfg - a config.Config instance; cwd - session folder (default: current directory);
     payload - the hook input (transcript_path for the owner's approval evidence)."""
@@ -1256,6 +1286,11 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
                              "`git fetch` first if the merge is recent).")
             lifted = lifted or bool(needs)
         else:
+            if "variable as a command with a destructive flag" in found:
+                hint = _delete_hint(cmd, cfg, cwd, read_lines(cfg.path("hooks.delete_allow_file")))
+                if hint:
+                    return _hint_block("variable as a command with a destructive flag refused",
+                                       hint, cfg.get("hooks.delete_allow_file"))
             return block("irreversible or prod-affecting action: " + "; ".join(found) + ". Only the user runs such an "
                      "action, after an explicit 'yes' for this very action; for mass operations, do one object first.")
 
@@ -1280,6 +1315,10 @@ def check(cmd: str, cfg, cwd: str | None = None, payload: dict | None = None) ->
             recursive_ok = bool(named) and owner_approval.approved(payload, cfg, named)
             lifted = lifted or recursive_ok
         if not recursive_ok:
+            delete_file = cfg.get("hooks.delete_allow_file")
+            hint = _delete_hint(cmd, cfg, cwd, read_lines(cfg.path("hooks.delete_allow_file")))
+            if hint:
+                return _hint_block("recursive deletion refused", hint, delete_file)
             return block("recursive deletion requires explicit user confirmation: name the exact paths and ask. "
                          f"Approved roots are in {cfg.get('hooks.delete_allow_file')} (absolute paths, no variables).")
 

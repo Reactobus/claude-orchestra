@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.74
+
+- Task 1023: a refused recursive deletion (or a refused `variable as a command with a destructive flag`) whose paths
+  are all inside the approved roots now names the ready command, one per path (`ssh <user@host> 'rmdir /s /q <path>'`,
+  `rm -rf` for Linux, a local form otherwise). ssh options `-i <key>` and `-p <port>`, a trailing comment, `&` and a
+  variable do not hide the path. The suggestion is shown only when it passes `recursive_allowed` and the full check;
+  otherwise the old refusal text stays. The permissions themselves are not changed.
+
 ## 0.10.73
 
 - Request ledger: a message of our own background agent (`<agent-message ...>`, with or without the line "Another
